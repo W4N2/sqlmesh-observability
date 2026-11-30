@@ -11,6 +11,9 @@ to SQLMesh itself.
 [Open the live demo report](demo/index.html){ .md-button .md-button--primary }
 [Get started](getting-started.md){ .md-button }
 
+![The report dashboard for a 1,500-model project](images/dashboard.png#only-light)
+![The report dashboard for a 1,500-model project](images/dashboard-dark.png#only-dark)
+
 ## What it does
 
 - **Logs every run.** Each plan and run writes its model runs and audit results to an

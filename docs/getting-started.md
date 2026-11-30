@@ -70,6 +70,8 @@ sqlmesh-observe serve                     # the same report as a live web app
 Both show what is in `prod` by default: failing audits, anomalies, interval health, and run
 history. See [Report and app](report.md).
 
+![The incidents view: blocking and non-blocking audit failures in prod](images/incidents.png)
+
 ## Next steps
 
 - Gate deploys on anomalies with the package audits: [Anomaly audits](audits.md).

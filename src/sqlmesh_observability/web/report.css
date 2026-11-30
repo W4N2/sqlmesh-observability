@@ -358,6 +358,17 @@ a.chip-link:hover { text-decoration: none; background: var(--hover); }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
+@media (max-width: 1520px) {
+  /* Keep every tab visible on laptop widths, where four-digit counts would push the last off. */
+  .top { gap: 12px; }
+  .tabs a { padding: 0 9px; }
+  .jump .field { width: 180px; }
+  .btn.theme .label { display: none; }
+}
+@media (max-width: 1320px) {
+  .chip .label { display: none; }
+  .jump .field { width: 150px; }
+}
 @media (max-width: 1200px) {
   .signals { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .signal:nth-child(4) { border-left: 0; }

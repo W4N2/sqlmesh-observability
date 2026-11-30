@@ -12,6 +12,10 @@ not in a SQLMesh release yet. The pre-releases below are tested against SQLMesh 
 
 ### Changed
 
+- README and docs: screenshots of the dashboard (light and dark), models list, model page,
+  lineage, and incidents, captured by `scripts/screenshots.py`; a warehouse support table.
+- The report's top bar keeps every tab visible down to about 1,220 px wide: the search box
+  narrows and the theme and last-plan labels drop to icons.
 - A failed write to the run log (wrong grants, a missing schema, an engine quirk) now shows as
   a SQLMesh warning, once per process, instead of only in debug logs. Runs are still never
   failed by the package.

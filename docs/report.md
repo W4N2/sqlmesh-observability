@@ -36,6 +36,9 @@ The page is built to stay usable at 1,500 models and more:
   narrow the tree.
 - The view itself in the middle.
 
+![The dashboard for a 1,500-model project](images/dashboard.png#only-light)
+![The dashboard for a 1,500-model project](images/dashboard-dark.png#only-dark)
+
 Color only ever means state: red for blocking failures and errors, amber for anomalies and
 warnings, green for passing. Every colored mark also has a text label.
 
@@ -50,10 +53,16 @@ warnings, green for passing. Every colored mark also has a text label.
 | Runs | Recent plans and runs, with counts and durations. |
 | Schema changes | Every recorded column change. |
 
+![The models list: status, owner, interval health, failing audits, anomalies, and downstream
+counts for 1,500 models](images/models.png)
+
 Every list has its filters in one row above it, sorts by any column, and draws only the rows on
 screen, so tens of thousands of rows stay fast. Click a row in the open issues, test results,
 or incidents to expand it in place: you get the audit's arguments, interval, snapshot, version,
 sample rows, the audit query, and, for an anomaly audit or a metric, its chart.
+
+![A model page: interval health, then run duration and each metric with its expected band
+and anomaly markers](images/model.png)
 
 Charts show dates on the x-axis, the expected band, and anomaly markers. Hover a chart, or
 focus it and use the arrow keys, to read each point. **Table** switches a chart to its values.
@@ -76,6 +85,9 @@ before promotion. The report never loads your model files to get it.
 The **Graph** shows one model with its upstream models to the left and downstream models to the
 right. It opens on the model whose open issue affects the most downstream models. Click any
 model to centre the graph on it.
+
+![The lineage graph around analytics.orders: an external source upstream, two models
+downstream, and each card's failing audits](images/lineage.png)
 
 - **Depth** (1, 2, 3, or all) sets how many levels to follow each way. The default is 2.
 - **Direction** shows upstream, downstream, or both.
