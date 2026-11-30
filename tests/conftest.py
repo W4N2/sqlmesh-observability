@@ -16,6 +16,9 @@ from pathlib import Path
 import pytest
 
 os.environ.setdefault("SQLMESH__DISABLE_ANONYMIZED_ANALYTICS", "1")
+# Load models in-process. SQLMesh otherwise forks a pool to parse them, and forking a test
+# process that already runs threads (the writer, Playwright) can crash a worker now and then.
+os.environ.setdefault("MAX_FORK_WORKERS", "1")
 
 PROBE_MODULE = "obs_test_probe"
 
