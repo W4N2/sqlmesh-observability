@@ -180,6 +180,10 @@ class Writer:
         self._thread: t.Optional[threading.Thread] = None
         self._start_lock = threading.Lock()
         self._tables_ready = False
+        # Failures recorded on the writer thread, shown by the submitting thread (see warn()).
+        self._failures: t.List[t.Tuple[str, str]] = []
+        self._warned: t.Set[str] = set()
+        self._failures_lock = threading.Lock()
         atexit.register(self.drain)
 
     def settings(self) -> t.Tuple[str, str, int, MonitorSettings]:
@@ -192,7 +196,41 @@ class Writer:
         done = threading.Event()
         self._ensure_thread()
         self._queue.put((invocation, done))
-        return done.wait(self.flush_timeout if timeout is None else timeout)
+        written = done.wait(self.flush_timeout if timeout is None else timeout)
+        self.warn()
+        return written
+
+    # --- Failures --------------------------------------------------------------------------
+
+    def _failed(self, what: str, error: BaseException) -> None:
+        logger.debug("sqlmesh-observability: %s", what, exc_info=True)
+        with self._failures_lock:
+            self._failures.append((what, f"{type(error).__name__}: {error}"))
+
+    def warn(self) -> None:
+        """Show recorded failures as SQLMesh console warnings, each distinct one once per process.
+
+        Runs never fail because of the package, so without this a broken log (wrong grants, a
+        missing schema, an engine quirk) would only show in debug logs and an empty report.
+        """
+        with self._failures_lock:
+            failures, self._failures = self._failures, []
+        for what, detail in failures:
+            first = detail.strip().splitlines()[0] if detail.strip() else detail
+            key = f"{what}: {first}"
+            if key in self._warned:
+                continue
+            self._warned.add(key)
+            try:
+                from sqlmesh.core.console import get_console
+
+                get_console().log_warning(
+                    f"sqlmesh-observability {what} in schema {self.schema}: {first}. "
+                    "Runs are unaffected.",
+                    f"sqlmesh-observability {what} in schema {self.schema}:\n{detail}",
+                )
+            except Exception:
+                logger.warning("sqlmesh-observability %s: %s", what, first)
 
     def drain(self, timeout: float = 30.0) -> None:
         """Wait for queued invocations to be written (``atexit`` backstop)."""
@@ -221,8 +259,8 @@ class Writer:
                 continue
             try:
                 self.write(invocation)
-            except Exception:
-                logger.debug("sqlmesh-observability: writing invocation failed", exc_info=True)
+            except Exception as error:
+                self._failed("could not write the run log", error)
             finally:
                 done.set()
 
@@ -284,13 +322,13 @@ class Writer:
                     invocation, self._sample_adapter(), adapter, settings
                 )
                 self._replace_metrics(log, rows)
-            except Exception:
-                logger.debug("sqlmesh-observability: passive metrics failed", exc_info=True)
+            except Exception as error:
+                self._failed("could not write monitor metrics", error)
         if settings.schema and invocation.schemas:
             try:
                 self._write_schemas(invocation, log)
-            except Exception:
-                logger.debug("sqlmesh-observability: schema capture failed", exc_info=True)
+            except Exception as error:
+                self._failed("could not write schema changes", error)
 
     def _replace_metrics(self, adapter: LogTables, rows: t.List[t.Dict[str, t.Any]]) -> None:
         """Latest wins per (model, version, interval_start, metric, column)."""

@@ -234,6 +234,35 @@ def test_writer_failure_does_not_fail_the_run(
     assert type(raised.value) is PlanError
 
 
+def test_writer_failure_is_shown_once_as_a_warning(
+    project: Path, probe: Probe, collector: "Collector", monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed write shows on the console, once per process, instead of only in debug logs."""
+    from sqlmesh.core.console import get_console
+    from sqlmesh.core.context import Context
+
+    from sqlmesh_observability.writer import Writer
+
+    def boom(self: t.Any, invocation: t.Any) -> None:
+        raise RuntimeError("warehouse down\nsecond line")
+
+    warnings: t.List[t.Tuple[str, t.Optional[str]]] = []
+    monkeypatch.setattr(Writer, "write", boom)
+    monkeypatch.setattr(
+        get_console(), "log_warning", lambda short, long=None: warnings.append((short, long))
+    )
+    _install_on_load(probe)
+    context = Context(paths=str(project))
+    _plan(context)
+    context.run(execution_time=PLAN_EXECUTION_TIME)  # a second failed write, same error
+
+    ours = [w for w in warnings if "sqlmesh-observability" in w[0]]
+    assert len(ours) == 1
+    short, long = ours[0]
+    assert "could not write" in short and "RuntimeError: warehouse down" in short
+    assert "second line" not in short and "second line" in (long or "")
+
+
 # --- Samples ------------------------------------------------------------------------------------
 
 

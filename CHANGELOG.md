@@ -10,6 +10,12 @@ not in a SQLMesh release yet. The pre-releases below are tested against SQLMesh 
 
 ## [Unreleased]
 
+### Changed
+
+- A failed write to the run log (wrong grants, a missing schema, an engine quirk) now shows as
+  a SQLMesh warning, once per process, instead of only in debug logs. Runs are still never
+  failed by the package.
+
 ## [0.1.0a5] - 2026-11-28
 
 ### Added
