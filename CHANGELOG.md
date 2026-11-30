@@ -10,6 +10,8 @@ not in a SQLMesh release yet. The pre-releases below are tested against SQLMesh 
 
 ## [Unreleased]
 
+## [0.1.0a6] - 2026-12-01
+
 ### Changed
 
 - README and docs: screenshots of the dashboard (light and dark), models list, model page,
@@ -94,7 +96,8 @@ First release on PyPI.
 - `sqlmesh-observe monitor`: one grouped message per owner for new failures and anomalies.
 - A tag-triggered release workflow with PyPI trusted publishing.
 
-[Unreleased]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0a5...HEAD
+[Unreleased]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0a6...HEAD
+[0.1.0a6]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0a5...v0.1.0a6
 [0.1.0a5]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0a4...v0.1.0a5
 [0.1.0a4]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0a3...v0.1.0a4
 [0.1.0a3]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0a2...v0.1.0a3
