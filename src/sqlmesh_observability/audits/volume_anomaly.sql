@@ -83,14 +83,14 @@ WHERE series.bucket >= CAST(@start_ds AS DATE)
       series.row_count >= training.mean_row_count
       AND (
         @spike_failure_percent_threshold IS NULL
-        OR series.row_count > (1 + @spike_failure_percent_threshold / 100.0) * training.mean_row_count
+        OR series.row_count > (1 + CAST(@spike_failure_percent_threshold AS DOUBLE) / 100.0) * training.mean_row_count
       )
     )
     OR (
       series.row_count < training.mean_row_count
       AND (
         @drop_failure_percent_threshold IS NULL
-        OR series.row_count < (1 - @drop_failure_percent_threshold / 100.0) * training.mean_row_count
+        OR series.row_count < (1 - CAST(@drop_failure_percent_threshold AS DOUBLE) / 100.0) * training.mean_row_count
       )
     )
   )

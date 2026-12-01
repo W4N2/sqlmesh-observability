@@ -10,11 +10,19 @@ not in a SQLMesh release yet. The pre-releases below are tested against SQLMesh 
 
 ## [Unreleased]
 
+### Fixed
+
+- **BigQuery:** `volume_anomaly` and `column_anomaly` failed with "Operands of / cannot be
+  literal NULL" when `spike_failure_percent_threshold` or `drop_failure_percent_threshold` was
+  unset (the default). If you copied the audits with `init-audits`, run
+  `sqlmesh-observe init-audits --force` to update them.
+
 ### Added
 
-- Postgres support is tested: the live warehouse scenario runs on a Postgres server in CI on
-  every push (`tests/test_postgres.py`), and the table-name checks run for Postgres and BigQuery
-  as well as Snowflake.
+- Postgres and BigQuery are tested end to end: the live warehouse scenario runs on a Postgres
+  server in CI on every push (`tests/test_postgres.py`), and on BigQuery by hand
+  (`tests/test_bigquery.py`). The table-name checks run for Postgres and BigQuery as well as
+  Snowflake.
 - A [Warehouses](https://w4n2.github.io/sqlmesh-observability/warehouses/) docs page: what each
   part of the package needs from the warehouse, Snowflake grants and login, and table name case.
 

@@ -8,7 +8,7 @@ warehouse, and SQLMesh state is only read, through SQLMesh's state reader.
 | DuckDB | Tested on every change. |
 | Postgres | Tested end to end on every change, against a Postgres server. |
 | Snowflake | Tested end to end on a real account (`tests/test_snowflake.py`, run by hand). |
-| BigQuery | The audits transpile for BigQuery. Nothing has run on BigQuery yet. |
+| BigQuery | Tested end to end on a real project (`tests/test_bigquery.py`, run by hand). |
 
 ## What it needs
 
@@ -34,7 +34,7 @@ schema name the role can't create.
 ## Table and column names
 
 Log tables and columns are created in the warehouse's own case for unquoted names: upper case on
-Snowflake, lower case on DuckDB and Postgres. Query them without quotes, as you would any other table:
+Snowflake, lower case on DuckDB, Postgres, and BigQuery. Query them without quotes, as you would any other table:
 
 ```sql
 SELECT model_name, audit_name, interval_start, violation_count
@@ -150,6 +150,14 @@ new connection can open a login tab, and `report` and `monitor` open their own.
 
 ## BigQuery
 
-Not tested yet. The log is a dataset, so expect the gateway's service account to need
-`bigquery.datasets.create` on the project, as SQLMesh's own does. Reports of what works or breaks are welcome in
-[issues](https://github.com/W4N2/sqlmesh-observability/issues).
+The log is a dataset in the gateway's project, and the log tables are tables in it. The account
+SQLMesh runs as needs to create datasets and run queries that write data. The BigQuery User and
+BigQuery Data Editor roles on the project cover both, and SQLMesh needs the same.
+
+BigQuery's free sandbox (a project without billing) refuses `INSERT`, `DELETE`, and `MERGE`, so
+neither SQLMesh nor the log works in it. With billing on, the log adds a few small queries per
+run. BigQuery bills each query at least 10 MB, so set `maximum_bytes_billed` on the connection
+if you want a cap per query.
+
+The anomaly audits copied by `init-audits` before 0.1.0a7 fail on BigQuery when the percent
+thresholds are unset. Run `sqlmesh-observe init-audits --force` to update them.

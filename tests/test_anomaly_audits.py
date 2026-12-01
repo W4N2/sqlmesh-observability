@@ -336,6 +336,50 @@ def test_audits_render_in_other_project_dialects(tmp_path: Path, dialect: str) -
         assert expected in {table.name for table in query.find_all(exp.Table)}
 
 
+@pytest.mark.parametrize("dialect", ["duckdb", "snowflake", "bigquery"])
+def test_unset_percent_thresholds_never_divide_a_literal_null(tmp_path: Path, dialect: str) -> None:
+    """BigQuery rejects ``NULL / 100.0`` ("Operands of / cannot be literal NULL"), which the
+    optional percent thresholds rendered to when unset. They are cast before dividing."""
+    from sqlglot import exp
+    from sqlmesh.core.config import (
+        Config,
+        DuckDBConnectionConfig,
+        GatewayConfig,
+        ModelDefaultsConfig,
+    )
+    from sqlmesh.core.context import Context
+
+    from sqlmesh_observability.audits import copy_audits
+
+    root = tmp_path / "project"
+    (root / "models").mkdir(parents=True)
+    (root / "models" / "daily.sql").write_text(
+        MODEL_SQL.replace(
+            "__AUDITS__",
+            "volume_anomaly(time_column := ds, source := obs.daily), "
+            "column_anomaly(column := id, metric := null_rate, time_column := ds, "
+            "source := obs.daily)",
+        ).replace("__EXTRA__", "")
+    )
+    copy_audits(root)
+    config = Config(
+        gateways={"local": GatewayConfig(connection=DuckDBConnectionConfig())},
+        default_gateway="local",
+        model_defaults=ModelDefaultsConfig(dialect=dialect),
+    )
+    model = Context(paths=str(root), config=config, load=True).get_model("obs.daily")
+    for audit, args in model.audits_with_args:
+        query = model.render_audit_query(
+            audit, start="2024-01-16", end="2024-01-16", execution_time="2024-01-17", **args
+        )
+        divides_null = [
+            d.sql(dialect)
+            for d in query.find_all(exp.Div)
+            if isinstance(d.this, exp.Null) or isinstance(d.expression, exp.Null)
+        ]
+        assert divides_null == [], audit.name
+
+
 # --- init-audits ----------------------------------------------------------------------------------
 
 

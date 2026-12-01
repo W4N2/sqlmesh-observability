@@ -97,7 +97,7 @@ through all of it.
 | DuckDB | Tested on every change. |
 | Postgres | Tested end to end on every change, against a Postgres server. |
 | Snowflake | Tested end to end on a real account ([`tests/test_snowflake.py`](https://github.com/W4N2/sqlmesh-observability/blob/main/tests/test_snowflake.py)). |
-| BigQuery | The audits transpile; not yet run on BigQuery. |
+| BigQuery | Tested end to end on a real project (`tests/test_bigquery.py`, run by hand). |
 
 [Warehouses](https://w4n2.github.io/sqlmesh-observability/warehouses/) covers the grants and
 login setup for each. SQLMesh state can live anywhere SQLMesh supports. The package reads it only through SQLMesh's

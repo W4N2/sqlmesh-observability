@@ -1,8 +1,8 @@
 """One short prod history on a real warehouse, shared by the live engine tests.
 
-``test_snowflake.py`` and ``test_postgres.py`` describe their engine with an :class:`Engine` and
-call :func:`run`. Everything else in the suite runs on DuckDB; these tests catch what DuckDB
-hides, such as how an engine cases unquoted names.
+``test_snowflake.py``, ``test_postgres.py``, and ``test_bigquery.py`` describe their engine with
+an :class:`Engine` and call :func:`run`. Everything else in the suite runs on DuckDB; these tests
+catch what DuckDB hides, such as how an engine cases unquoted names.
 
 The history:
 - days 1-14 at 10 rows a day, then day 15 at 500 rows: the ``volume_anomaly`` audit fails
@@ -56,6 +56,8 @@ class Engine:
     rows: t.Callable[[str, int], str]
     # Unquoted names become upper case (Snowflake) rather than lower case (Postgres, DuckDB).
     upper: bool
+    # Column types of the source table, in the engine's SQL.
+    columns: str = "ds DATE, id INT, status VARCHAR(16)"
 
 
 CONFIG_PY = """
@@ -153,7 +155,7 @@ def run(tmp_path: Path, engine: Engine) -> None:
     adapter = context.engine_adapter
     try:
         adapter.execute(f"CREATE SCHEMA {raw}")
-        adapter.execute(f"CREATE TABLE {raw}.src (ds DATE, id INT, status VARCHAR(16))")
+        adapter.execute(f"CREATE TABLE {raw}.src ({engine.columns})")
         add_days(1, 14, rows=10)
 
         _plan(context, execution_time="2024-01-15")
@@ -204,11 +206,16 @@ def run(tmp_path: Path, engine: Engine) -> None:
 
         assert run_monitor(path=root) == 0
     finally:
+        from sqlglot import exp
+
         # SQLMesh quotes its physical schema: "sqlmesh__" plus the schema in the engine's case.
-        physical = f'"sqlmesh__{obs.upper() if engine.upper else obs}"'
-        for schema in (obs, physical, raw, log):
+        # drop_schema quotes the way each engine does (BigQuery uses backticks).
+        physical = f"sqlmesh__{obs.upper() if engine.upper else obs}"
+        for schema, quoted in ((obs, False), (physical, True), (raw, False), (log, False)):
             try:
-                adapter.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+                adapter.drop_schema(
+                    exp.Table(db=exp.to_identifier(schema, quoted=quoted)), cascade=True
+                )
             except Exception:
                 pass
         context.close()

@@ -59,6 +59,14 @@ POSTGRES_HOST=localhost POSTGRES_PORT=55432 POSTGRES_USER=obs POSTGRES_PASSWORD=
     POSTGRES_DATABASE=obs pytest tests/test_postgres.py -v
 ```
 
+**BigQuery** runs by hand only, with your own Google login
+(`gcloud auth application-default login`), in a project with billing on (the free sandbox
+refuses writes). Each query is capped at 1 GB billed, and a run bills about 1 GB in total:
+
+```bash
+BIGQUERY_PROJECT=my-project BIGQUERY_LOCATION=US pytest tests/test_bigquery.py -v
+```
+
 **Snowflake** runs by hand only. Point it at a scratch database:
 
 ```bash

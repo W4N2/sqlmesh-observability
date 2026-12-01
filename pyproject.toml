@@ -59,7 +59,7 @@ dev = [
     # Engine adapters over mocked connections (tests/test_identifier_case.py), and the live
     # Postgres test (tests/test_postgres.py).
     "snowflake-connector-python",
-    "google-cloud-bigquery",
+    "google-cloud-bigquery[pandas]",
     "psycopg2-binary",
 ]
 
@@ -104,4 +104,5 @@ testpaths = ["tests"]
 markers = [
     "snowflake: runs against a real Snowflake account (needs SNOWFLAKE_* variables)",
     "postgres: runs against a real Postgres server (needs POSTGRES_HOST)",
+    "bigquery: runs against a real BigQuery project (needs BIGQUERY_PROJECT)",
 ]
