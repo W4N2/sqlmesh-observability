@@ -92,16 +92,19 @@ through all of it.
 
 ## Warehouses
 
-| Warehouse | Status |
-| --- | --- |
-| DuckDB | Tested on every change. |
-| Postgres | Tested end to end on every change, against a Postgres server. |
-| Snowflake | Tested end to end on a real account ([`tests/test_snowflake.py`](https://github.com/W4N2/sqlmesh-observability/blob/main/tests/test_snowflake.py)). |
-| BigQuery | Tested end to end on a real project (`tests/test_bigquery.py`, run by hand). |
+| Warehouse | Status | Tested |
+| --- | :-: | --- |
+| DuckDB | ✅ | Every push, in CI |
+| Postgres | ✅ | Every push, in CI |
+| Snowflake | ✅ | By hand, on a real account |
+| BigQuery | ✅ | By hand, on a real project |
+| ClickHouse | ⚠️ | Not yet; the log writer likely needs changes |
 
-[Warehouses](https://w4n2.github.io/sqlmesh-observability/warehouses/) covers the grants and
-login setup for each. SQLMesh state can live anywhere SQLMesh supports. The package reads it only through SQLMesh's
-state reader and never writes to it.
+Not tested yet: MotherDuck, GCP Postgres, Databricks, Redshift, Trino, Spark, Athena, MSSQL,
+Azure SQL, Fabric, MySQL, StarRocks, RisingWave, and Db2.
+[Warehouses](https://w4n2.github.io/sqlmesh-observability/warehouses/) has the full list, and the
+grants and login setup for each. SQLMesh state can live anywhere SQLMesh supports; the package
+reads it only through SQLMesh's state reader and never writes to it.
 
 ## Documentation
 

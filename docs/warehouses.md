@@ -3,12 +3,33 @@
 The package uses the connections SQLMesh already has. Nothing extra is installed in the
 warehouse, and SQLMesh state is only read, through SQLMesh's state reader.
 
-| Warehouse | Status |
-| --- | --- |
-| DuckDB | Tested on every change. |
-| Postgres | Tested end to end on every change, against a Postgres server. |
-| Snowflake | Tested end to end on a real account (`tests/test_snowflake.py`, run by hand). |
-| BigQuery | Tested end to end on a real project (`tests/test_bigquery.py`, run by hand). |
+✅ tested end to end · ⚠️ known to need changes · ⬜ not tested yet
+
+| Warehouse | Status | Notes |
+| --- | :-: | --- |
+| DuckDB | ✅ | Every push, in CI |
+| Postgres | ✅ | Every push, in CI, against a Postgres server |
+| Snowflake | ✅ | By hand, on a real account (`tests/test_snowflake.py`) |
+| BigQuery | ✅ | By hand, on a real project (`tests/test_bigquery.py`) |
+| MotherDuck | ⬜ | Same engine as DuckDB; not run against the service |
+| GCP Postgres | ⬜ | Postgres through Cloud SQL's connector |
+| Databricks | ⬜ | |
+| Redshift | ⬜ | |
+| Trino | ⬜ | |
+| Spark | ⬜ | |
+| Athena | ⬜ | |
+| MSSQL | ⬜ | |
+| Azure SQL | ⬜ | |
+| Fabric | ⬜ | |
+| MySQL | ⬜ | |
+| StarRocks | ⬜ | |
+| RisingWave | ⬜ | |
+| Db2 | ⬜ | |
+| ClickHouse | ⚠️ | Deletes and transactions work differently there; the log writer likely needs changes |
+
+These are the engines SQLMesh supports. The package uses only SQL that SQLMesh writes for each
+engine, so an untested one may well work; adding it to the tests is described in
+[CONTRIBUTING.md](https://github.com/W4N2/sqlmesh-observability/blob/main/CONTRIBUTING.md#live-warehouse-tests).
 
 ## What it needs
 
