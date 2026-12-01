@@ -58,7 +58,8 @@ sqlmesh run
 
 Nothing changes about how you run SQLMesh. When each plan or run finishes, its model runs and
 audit results are written to the `observability` schema in that gateway's warehouse. The tables
-are created on first use. See [Warehouse tables](warehouse-tables.md).
+are created on first use. See [Warehouse tables](warehouse-tables.md), and
+[Warehouses](warehouses.md) for the grants it needs on Snowflake.
 
 ## 4. Look at the results
 

@@ -4,6 +4,10 @@ The package writes to its own schema (`observability` by default, set with `inst
 in the warehouse of the gateway passed to `install()`. Tables are created on first use. The
 package never writes SQLMesh's own tables or state.
 
+Names are created in the warehouse's case for unquoted names, so they read without quotes:
+`observability.invocations` on DuckDB, `OBSERVABILITY.INVOCATIONS` on Snowflake. See
+[Warehouses](warehouses.md).
+
 ## Tables
 
 | Table | One row per | Written by |

@@ -46,6 +46,7 @@ nav:
   - Reference:
       - Configuration: configuration.md
       - CLI: cli.md
+      - Warehouses: warehouses.md
       - Warehouse tables: warehouse-tables.md
       - Known limitations: limitations.md
   - Contributing:

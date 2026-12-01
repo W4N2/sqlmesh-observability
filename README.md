@@ -98,7 +98,8 @@ through all of it.
 | Snowflake | Tested end to end on a real account ([`tests/test_snowflake.py`](https://github.com/W4N2/sqlmesh-observability/blob/main/tests/test_snowflake.py)). |
 | BigQuery | The audits transpile; not yet run on BigQuery. |
 
-SQLMesh state can live anywhere SQLMesh supports. The package reads it only through SQLMesh's
+[Warehouses](https://w4n2.github.io/sqlmesh-observability/warehouses/) covers the grants and
+login setup for each. SQLMesh state can live anywhere SQLMesh supports. The package reads it only through SQLMesh's
 state reader and never writes to it.
 
 ## Documentation
@@ -113,6 +114,7 @@ state reader and never writes to it.
 | [Report and app](https://w4n2.github.io/sqlmesh-observability/report/) | The views, lineage, and deploying `serve` |
 | [Alerts](https://w4n2.github.io/sqlmesh-observability/alerts/) | `monitor`, notification targets, and grouping |
 | [CLI reference](https://w4n2.github.io/sqlmesh-observability/cli/) | `init-audits`, `report`, `serve`, `monitor` |
+| [Warehouses](https://w4n2.github.io/sqlmesh-observability/warehouses/) | Supported warehouses, grants, login, and table name case |
 | [Warehouse tables](https://w4n2.github.io/sqlmesh-observability/warehouse-tables/) | The tables the package writes |
 | [Known limitations](https://w4n2.github.io/sqlmesh-observability/limitations/) | What isn't covered yet |
 

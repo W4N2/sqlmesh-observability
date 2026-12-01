@@ -10,6 +10,11 @@ not in a SQLMesh release yet. The pre-releases below are tested against SQLMesh 
 
 ## [Unreleased]
 
+### Added
+
+- A [Warehouses](https://w4n2.github.io/sqlmesh-observability/warehouses/) docs page: what each
+  part of the package needs from the warehouse, Snowflake grants and login, and table name case.
+
 ## [0.1.0a6] - 2026-12-01
 
 ### Changed

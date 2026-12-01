@@ -51,6 +51,7 @@ runs later anyway, the wrap is re-applied to the new console when the next plan 
 ## Failure isolation
 
 Collecting and writing never change the SQLMesh result. An error inside the observer is logged
-and ignored. A failed or slow warehouse write is logged, and the plan or run still succeeds or
-fails on its own. Writes wait at most 60 seconds when the command finishes. Anything not written
+and ignored. A failed warehouse write shows as a SQLMesh warning, once per distinct error in a
+process, and the plan or run still succeeds or fails on its own. See
+[Warehouses](warehouses.md) for the grants the log needs. Writes wait at most 60 seconds when the command finishes. Anything not written
 by then is retried when the process exits.
