@@ -58,9 +58,27 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.9", "3.10", "3.11", "3.12", "3.13"]
+    services:
+      # tests/test_postgres.py runs the live scenario on a real Postgres server.
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: obs
+          POSTGRES_PASSWORD: obs
+          POSTGRES_DB: obs
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U obs" --health-interval 5s --health-timeout 5s
+          --health-retries 10
     env:
       # The browser tests run (and must not skip) on one version; elsewhere they skip.
       REQUIRE_BROWSER_TESTS: ${{ matrix.python == '3.12' && '1' || '0' }}
+      POSTGRES_HOST: localhost
+      POSTGRES_USER: obs
+      POSTGRES_PASSWORD: obs
+      POSTGRES_DATABASE: obs
+      REQUIRE_POSTGRES_TESTS: "1"
     steps:
       - uses: actions/checkout@v7
         with:

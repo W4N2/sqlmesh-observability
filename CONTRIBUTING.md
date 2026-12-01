@@ -41,11 +41,25 @@ suite against SQLMesh `main`.
 
 See [AGENTS.md](AGENTS.md) for the project's design rules.
 
-### Snowflake
+### Live warehouse tests
 
-`tests/test_snowflake.py` runs one short history on a real Snowflake account and is skipped
-unless the `SNOWFLAKE_*` variables listed in that file are set. Point it at a scratch database: it
-creates schemas with a random suffix and drops them afterwards. To run it locally:
+The rest of the suite runs on DuckDB. `tests/live_scenario.py` runs one short prod history on a
+real warehouse and checks the log, monitors, audits, report, and `monitor` against it. Each
+engine has a small test file that describes its connection and skips unless its variables are
+set (`REQUIRE_<ENGINE>_TESTS=1` turns a skip into a failure). The scenario works in schemas with
+a random suffix and drops them afterwards. Run these after changes to SQL the package sends to
+the warehouse.
+
+**Postgres** runs in CI on every push, against a Postgres container. Locally:
+
+```bash
+docker run -d --name sqlmesh-obs-pg -p 55432:5432 \
+    -e POSTGRES_USER=obs -e POSTGRES_PASSWORD=obs -e POSTGRES_DB=obs postgres:16-alpine
+POSTGRES_HOST=localhost POSTGRES_PORT=55432 POSTGRES_USER=obs POSTGRES_PASSWORD=obs \
+    POSTGRES_DATABASE=obs pytest tests/test_postgres.py -v
+```
+
+**Snowflake** runs by hand only. Point it at a scratch database:
 
 ```bash
 pip install "snowflake-connector-python[secure-local-storage]"
@@ -56,8 +70,11 @@ export SNOWFLAKE_PRIVATE_KEY_PATH=~/.snowflake/key.p8   # key pair; or SNOWFLAKE
 pytest tests/test_snowflake.py -v
 ```
 
-Browser login works only on accounts with single sign-on set up. It runs by hand only; CI does
-not run it. Run it after changes to SQL the package sends to the warehouse.
+Browser login works only on accounts with single sign-on set up.
+
+To add an engine, describe it with an `Engine` in a new `tests/test_<engine>.py` (see
+`test_postgres.py`) and add its adapter to `tests/test_identifier_case.py`, which checks the
+package's table names on each engine without a server.
 
 ## Releasing
 

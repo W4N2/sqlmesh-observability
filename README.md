@@ -95,6 +95,7 @@ through all of it.
 | Warehouse | Status |
 | --- | --- |
 | DuckDB | Tested on every change. |
+| Postgres | Tested end to end on every change, against a Postgres server. |
 | Snowflake | Tested end to end on a real account ([`tests/test_snowflake.py`](https://github.com/W4N2/sqlmesh-observability/blob/main/tests/test_snowflake.py)). |
 | BigQuery | The audits transpile; not yet run on BigQuery. |
 

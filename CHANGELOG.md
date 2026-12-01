@@ -12,6 +12,9 @@ not in a SQLMesh release yet. The pre-releases below are tested against SQLMesh 
 
 ### Added
 
+- Postgres support is tested: the live warehouse scenario runs on a Postgres server in CI on
+  every push (`tests/test_postgres.py`), and the table-name checks run for Postgres and BigQuery
+  as well as Snowflake.
 - A [Warehouses](https://w4n2.github.io/sqlmesh-observability/warehouses/) docs page: what each
   part of the package needs from the warehouse, Snowflake grants and login, and table name case.
 

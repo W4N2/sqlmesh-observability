@@ -2,8 +2,8 @@
 
 - **SQLMesh version.** The package needs SQLMesh's execution-observation API, added after
   `v0.236.4`. Older SQLMesh versions are not supported.
-- **Warehouses.** DuckDB is tested on every change, and Snowflake end to end on a real account
-  (`tests/test_snowflake.py`, run by hand). The audits transpile for BigQuery, but nothing has
+- **Warehouses.** DuckDB and Postgres are tested on every change, and Snowflake end to end on a
+  real account (`tests/test_snowflake.py`, run by hand). The audits transpile for BigQuery, but nothing has
   run on BigQuery yet. See [Warehouses](warehouses.md).
 - **Python config only.** `install()` runs from `config.py`. SQLMesh does not support this from
   YAML config.

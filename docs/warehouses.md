@@ -6,6 +6,7 @@ warehouse, and SQLMesh state is only read, through SQLMesh's state reader.
 | Warehouse | Status |
 | --- | --- |
 | DuckDB | Tested on every change. |
+| Postgres | Tested end to end on every change, against a Postgres server. |
 | Snowflake | Tested end to end on a real account (`tests/test_snowflake.py`, run by hand). |
 | BigQuery | The audits transpile for BigQuery. Nothing has run on BigQuery yet. |
 
@@ -33,7 +34,7 @@ schema name the role can't create.
 ## Table and column names
 
 Log tables and columns are created in the warehouse's own case for unquoted names: upper case on
-Snowflake, lower case on DuckDB. Query them without quotes, as you would any other table:
+Snowflake, lower case on DuckDB and Postgres. Query them without quotes, as you would any other table:
 
 ```sql
 SELECT model_name, audit_name, interval_start, violation_count
@@ -48,6 +49,27 @@ On Snowflake this reads `OBSERVABILITY.AUDIT_RESULTS`. A quoted `schema` argumen
 ## DuckDB
 
 Nothing to set up. The log goes to the gateway's database file, next to the models.
+
+## Postgres
+
+The role needs to create the log schema in the database, which the role SQLMesh runs as usually
+can. For a separate role:
+
+```sql
+GRANT CREATE ON DATABASE analytics TO sqlmesh_runner;
+```
+
+To let another role read the log:
+
+```sql
+GRANT USAGE ON SCHEMA observability TO reporting;
+GRANT SELECT ON ALL TABLES IN SCHEMA observability TO reporting;
+ALTER DEFAULT PRIVILEGES FOR ROLE sqlmesh_runner IN SCHEMA observability
+    GRANT SELECT ON TABLES TO reporting;
+```
+
+Postgres folds unquoted names to lower case, so the log tables read as
+`observability.audit_results`.
 
 ## Snowflake
 
