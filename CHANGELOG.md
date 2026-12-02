@@ -10,6 +10,15 @@ not in a SQLMesh release yet. The pre-releases below are tested against SQLMesh 
 
 ## [Unreleased]
 
+### Changed
+
+- **Report styling and chart UX:** refined light and dark surface contrast, typography, form
+  controls, table spacing, and model metadata layout; metric charts now draw gradient area fills,
+  dashed expected-band edges, inline legends, latest-value summaries, and an active point indicator
+  with clamped tooltips; dashboard bar charts show zero-day baseline markers, summary stats, and
+  column hover highlights; lineage graphs add directional arrows, focus-edge highlighting, and
+  labeled filter groups.
+
 ## [0.1.0a8] - 2026-12-02
 
 ### Added
