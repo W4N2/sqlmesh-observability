@@ -9,9 +9,10 @@
   "use strict";
 
   var SCHEMA_VERSION = 2;
-  var RH = 36; // list row height, px; matches --row in report.css
+  var RH = 40; // list row height, px; matches --row in report.css
   var THEME_KEY = "sqlmesh-observe-theme";
   var TREE_KEY = "sqlmesh-observe-tree";
+  var UID = 0;
 
   var source = document.getElementById("report-data");
   var D;
@@ -252,13 +253,14 @@
   }
 
   function frame(host, o) {
-    // Shared axes for line and bar charts. o: {times, ys, height, zero}
-    var W = Math.max(host.clientWidth || 0, 260), H = o.height || 180;
+    // Shared axes for line and bar charts. o: {times, ys, height, zero, yFmt}
+    var W = Math.max(host.clientWidth || 0, 260), H = o.height || 196;
     var lo = Math.min.apply(null, o.ys), hi = Math.max.apply(null, o.ys);
     if (o.zero) lo = Math.min(0, lo);
     var ticks = niceTicks(lo, hi, 4, o.integer);
-    var left = 12 + 7 * Math.max.apply(null, ticks.map(function (t) { return compact(t).length; }));
-    var M = { l: left, r: 10, t: 10, b: 24 };
+    var yFmt = o.yFmt || compact;
+    var left = 14 + 6.8 * Math.max.apply(null, ticks.map(function (t) { return yFmt(t).length; }));
+    var M = { l: Math.round(left), r: 16, t: 14, b: 28 };
     var t0 = Math.min.apply(null, o.times), t1 = Math.max.apply(null, o.times);
     var span = t1 - t0, padT = o.padTime || 0;
     function x(t) { return M.l + (span + 2 * padT ? (t - t0 + padT) / (span + 2 * padT) : 0.5) * (W - M.l - M.r); }
@@ -266,24 +268,40 @@
     function y(v) { return M.t + (1 - (v - y0) / (y1 - y0 || 1)) * (H - M.t - M.b); }
     var g = "";
     ticks.forEach(function (t) {
-      g += '<line class="grid-line" x1="' + M.l + '" x2="' + (W - M.r) + '" y1="' + y(t) + '" y2="' + y(t) + '"/>' +
-        '<text class="tick" x="' + (M.l - 8) + '" y="' + (y(t) + 4) + '" text-anchor="end">' + esc(compact(t)) + "</text>";
+      if (t !== y0) g += '<line class="grid-line" x1="' + M.l + '" x2="' + (W - M.r) + '" y1="' + y(t) + '" y2="' + y(t) + '"/>';
+      g += '<text class="tick" x="' + (M.l - 9) + '" y="' + (y(t) + 3.5) + '" text-anchor="end">' + esc(yFmt(t)) + "</text>";
     });
-    var labels = Math.max(2, Math.min(6, Math.floor((W - M.l) / 90)));
     var uniq = o.labelTimes || o.times;
-    var stride = Math.max(1, Math.ceil(uniq.length / labels));
-    for (var i = uniq.length - 1; i >= 0; i -= stride) {
-      g += '<text class="tick" x="' + x(uniq[i]) + '" y="' + (H - 6) + '" text-anchor="middle">' +
-        esc(shortDate(new Date(uniq[i]).toISOString().slice(0, 10))) + "</text>";
+    var maxLabels = Math.max(2, Math.min(6, Math.floor((W - M.l - M.r) / 76)));
+    var idxs = [];
+    if (uniq.length <= maxLabels) {
+      for (var k = 0; k < uniq.length; k++) idxs.push(k);
+    } else {
+      for (var step = 0; step < maxLabels; step++) {
+        var idx = Math.round((step * (uniq.length - 1)) / (maxLabels - 1));
+        if (!idxs.length || idx > idxs[idxs.length - 1]) idxs.push(idx);
+      }
     }
+    var lastLx = -1e9;
+    idxs.forEach(function (i) {
+      var lx = x(uniq[i]);
+      if (lx - lastLx < 52) return;
+      lastLx = lx;
+      var anchor = lx < M.l + 22 ? "start" : lx > W - M.r - 22 ? "end" : "middle";
+      g += '<text class="tick" x="' + lx + '" y="' + (H - 8) + '" text-anchor="' + anchor + '">' +
+        esc(shortDate(new Date(uniq[i]).toISOString().slice(0, 10))) + "</text>";
+    });
     g += '<line class="axis-line" x1="' + M.l + '" x2="' + (W - M.r) + '" y1="' + y(y0) + '" y2="' + y(y0) + '"/>';
     return { W: W, H: H, M: M, x: x, y: y, axes: g, y0: y0 };
   }
 
-  function attachHover(host, f, points, tipHtml) {
-    // points: [{x, y?}] in chart coordinates; tipHtml(i) -> html
+  function attachHover(host, f, points, tipHtml, opts) {
+    // points: [{x, y?, cls?}] in chart coordinates; tipHtml(i) -> html
+    opts = opts || {};
     var svgEl = host.querySelector("svg");
     var cross = svgEl.querySelector(".cross");
+    var hoverPt = svgEl.querySelector(".hover-pt");
+    var hoverCol = svgEl.querySelector(".hover-col");
     var tip = h("div", { class: "tip", hidden: "" });
     host.appendChild(tip);
     function at(evt) {
@@ -298,15 +316,34 @@
       var p = points[i];
       cross.setAttribute("x1", p.x); cross.setAttribute("x2", p.x);
       cross.removeAttribute("hidden");
+      if (hoverPt) {
+        if (p.y != null) {
+          hoverPt.setAttribute("cx", p.x); hoverPt.setAttribute("cy", p.y);
+          hoverPt.setAttribute("class", "hover-pt" + (p.cls ? " " + p.cls : ""));
+          hoverPt.removeAttribute("hidden");
+        } else hoverPt.setAttribute("hidden", "");
+      }
+      if (hoverCol && opts.colW) {
+        hoverCol.setAttribute("x", p.x - opts.colW / 2);
+        hoverCol.setAttribute("width", opts.colW);
+        hoverCol.removeAttribute("hidden");
+      }
       tip.innerHTML = tipHtml(i);
       tip.hidden = false;
       var r = svgEl.getBoundingClientRect(), scale = r.width / f.W;
-      var left = p.x * scale + 12;
-      if (left + tip.offsetWidth > host.clientWidth) left = p.x * scale - tip.offsetWidth - 12;
-      tip.style.left = Math.max(0, left) + "px";
-      tip.style.top = Math.max(0, (p.y == null ? f.M.t : p.y * scale) - 20) + "px";
+      var left = p.x * scale + 14;
+      if (left + tip.offsetWidth > host.clientWidth - 4) left = p.x * scale - tip.offsetWidth - 14;
+      tip.style.left = Math.max(4, Math.min(left, Math.max(4, host.clientWidth - tip.offsetWidth - 4))) + "px";
+      var rawTop = (p.y == null ? f.M.t : p.y * scale) - 24;
+      var maxTop = Math.max(4, r.height - tip.offsetHeight - 4);
+      tip.style.top = Math.max(4, Math.min(rawTop, maxTop)) + "px";
     }
-    function hide() { tip.hidden = true; cross.setAttribute("hidden", ""); }
+    function hide() {
+      tip.hidden = true;
+      cross.setAttribute("hidden", "");
+      if (hoverPt) hoverPt.setAttribute("hidden", "");
+      if (hoverCol) hoverCol.setAttribute("hidden", "");
+    }
     svgEl.addEventListener("mousemove", function (e) { show(at(e)); });
     svgEl.addEventListener("mouseleave", hide);
     svgEl.addEventListener("focus", function () { show(points.length - 1); });
@@ -323,7 +360,7 @@
   }
 
   function lineChart(host, s, o) {
-    // s: {dates, values, means?, sds?, flags?, k?}; o: {label, unit}
+    // s: {dates, values, means?, sds?, flags?, k?}; o: {label, unit, yFmt, fmt, height}
     o = o || {};
     var n = s.values.length;
     var times = s.dates.map(function (d) { return time(D.dates[d]); });
@@ -335,46 +372,69 @@
     }
     var ys = s.values.concat(lo, hi).filter(function (v) { return v != null; });
     if (!ys.length) { host.innerHTML = '<div class="empty-chart">No values</div>'; return; }
-    var f = frame(host, { times: times, ys: ys, height: o.height });
-    var band = "", seg = [], line = "", marks = "", points = [];
+    var f = frame(host, { times: times, ys: ys, height: o.height || 196, yFmt: o.yFmt, zero: o.zero, integer: o.integer });
+    var band = "", bandEdges = "", seg = [], hasBand = false;
     for (var j = 0; j < n; j++) {
       if (lo[j] != null) seg.push(j);
       if ((lo[j] == null || j === n - 1) && seg.length) {
         if (seg.length > 1) {
-          band += '<path class="band" d="M' + seg.map(function (k) { return f.x(times[k]) + "," + f.y(hi[k]); }).join("L") +
-            "L" + seg.slice().reverse().map(function (k) { return f.x(times[k]) + "," + f.y(lo[k]); }).join("L") + 'Z"/>';
+          hasBand = true;
+          var hiPath = seg.map(function (k) { return f.x(times[k]) + "," + f.y(hi[k]); }).join("L");
+          var loPath = seg.map(function (k) { return f.x(times[k]) + "," + f.y(lo[k]); }).join("L");
+          band += '<path class="band" d="M' + hiPath + "L" + seg.slice().reverse().map(function (k) { return f.x(times[k]) + "," + f.y(lo[k]); }).join("L") + 'Z"/>';
+          bandEdges += '<path class="band-edge" d="M' + hiPath + '"/><path class="band-edge" d="M' + loPath + '"/>';
         }
         seg = [];
       }
     }
-    var pen = false, d = "";
+    var pen = false, d = "", areas = "", areaSeg = [], marks = "", points = [];
+    var baseY = f.y(f.y0), gradId = "cg" + (++UID);
+    function flushArea() {
+      if (areaSeg.length > 1) {
+        areas += '<path class="area" fill="url(#' + gradId + ')" d="M' + areaSeg[0][0] + "," + baseY +
+          "L" + areaSeg.map(function (p) { return p[0] + "," + p[1]; }).join("L") +
+          "L" + areaSeg[areaSeg.length - 1][0] + "," + baseY + 'Z"/>';
+      }
+      areaSeg = [];
+    }
     for (var q = 0; q < n; q++) {
       var v = s.values[q];
-      if (v == null) { pen = false; points.push({ x: f.x(times[q]) }); continue; }
+      if (v == null) { pen = false; flushArea(); points.push({ x: f.x(times[q]) }); continue; }
       var px = f.x(times[q]), py = f.y(v);
       d += (pen ? "L" : "M") + px + "," + py;
       pen = true;
-      points.push({ x: px, y: py });
+      areaSeg.push([px, py]);
       var flag = s.flags ? s.flags[q] : 0;
+      points.push({ x: px, y: py, cls: flag & 1 ? "anomaly" : flag & 2 ? "err" : "" });
       if (flag & 1) {
         marks += '<g><title>' + esc("Anomaly on " + D.dates[s.dates[q]] + ": " + num(v) +
           (lo[q] != null ? ", expected " + num(lo[q]) + " – " + num(hi[q]) : "")) + "</title>" +
-          '<circle class="anomaly-ring" cx="' + px + '" cy="' + py + '" r="8"/>' +
+          '<circle class="anomaly-ring" cx="' + px + '" cy="' + py + '" r="8.5"/>' +
           '<circle class="anomaly" cx="' + px + '" cy="' + py + '" r="4.5" aria-label="' +
           esc("Anomaly on " + D.dates[s.dates[q]] + ": " + num(v)) + '"/></g>';
       } else if (flag & 2) {
         marks += '<circle class="err" cx="' + px + '" cy="' + py + '" r="4.5"><title>Error on ' + esc(D.dates[s.dates[q]]) + "</title></circle>";
       } else if (n <= 45) {
-        marks += '<circle class="pt" cx="' + px + '" cy="' + py + '" r="3"/>';
+        marks += '<circle class="pt" cx="' + px + '" cy="' + py + '" r="2.6"/>';
       }
     }
-    line = '<path class="line" d="' + d + '"/>';
+    flushArea();
+    var defs = '<defs><linearGradient id="' + gradId + '" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0%" stop-color="var(--series)" stop-opacity=".14"/>' +
+      '<stop offset="100%" stop-color="var(--series)" stop-opacity="0"/></linearGradient></defs>';
+    var line = '<path class="line" d="' + d + '"/>';
     var anomalies = (s.flags || []).filter(function (x) { return x & 1; }).length;
     var label = (o.label || "Series") + ", " + n + " points" + (anomalies ? ", " + anomalies + " anomalous" : "");
+    var keyHtml = '<div class="chart-key"><span><i class="swatch-line"></i>Observed</span>' +
+      (hasBand ? '<span><i class="swatch-band"></i>Expected band' + (s.k ? " (±" + s.k + "σ)" : "") + "</span>" : "") +
+      (anomalies ? '<span><i class="swatch-anom"></i>Anomaly (' + anomalies + ")</span>" : "") + "</div>";
     host.innerHTML = '<svg viewBox="0 0 ' + f.W + " " + f.H + '" height="' + f.H + '" role="img" tabindex="0" aria-label="' + esc(label) + '">' +
-      f.axes + band + line + '<line class="cross" y1="' + f.M.t + '" y2="' + (f.H - f.M.b) + '" hidden/>' + marks + "</svg>";
+      defs + f.axes + areas + band + bandEdges + line +
+      '<line class="cross" y1="' + f.M.t + '" y2="' + (f.H - f.M.b) + '" hidden/>' + marks +
+      '<circle class="hover-pt" r="5" hidden/></svg>' + keyHtml;
     attachHover(host, f, points, function (i) {
-      var rows = '<div class="row"><span>Value</span><span>' + esc(num(s.values[i])) + (o.unit ? " " + esc(o.unit) : "") + "</span></div>";
+      var valText = o.fmt ? o.fmt(s.values[i]) : num(s.values[i]) + (o.unit ? " " + o.unit : "");
+      var rows = '<div class="row"><span>Value</span><span>' + esc(valText) + "</span></div>";
       if (lo[i] != null) rows += '<div class="row"><span>Expected</span><span>' + esc(num(lo[i])) + " – " + esc(num(hi[i])) + "</span></div>";
       var fl = s.flags ? s.flags[i] : 0;
       if (fl & 1) rows += '<div class="row"><span>Status</span><span style="color:var(--amber)">Anomaly</span></div>';
@@ -389,14 +449,18 @@
     var times = rows.map(function (r) { return time(D.dates[r[0]]); });
     var ys = rows.map(function (r) { return r[1]; });
     var spanDays = Math.max(1, Math.round((Math.max.apply(null, times) - Math.min.apply(null, times)) / 864e5) + 1);
-    var f = frame(host, { times: times, ys: ys.concat([0, 1]), zero: true, integer: true, height: o.height || 150, padTime: 432e5 });
+    var f = frame(host, { times: times, ys: ys.concat([0, 1]), zero: true, integer: true, height: o.height || 164, padTime: 432e5 });
     var plot = f.W - f.M.l - f.M.r;
-    var bw = Math.max(2, Math.min(18, (plot / spanDays) * 0.66));
-    var bars = "", points = [];
+    var stepW = plot / spanDays;
+    var bw = Math.max(2.5, Math.min(18, stepW * 0.64));
+    var bars = "", zeros = "", points = [], base = f.y(f.y0);
     rows.forEach(function (r, i) {
-      var x = f.x(times[i]), top = f.y(r[1]), base = f.y(f.y0);
+      var x = f.x(times[i]), top = f.y(r[1]);
       points.push({ x: x, y: top });
-      if (r[1] <= 0) return;
+      if (r[1] <= 0) {
+        zeros += '<rect class="bar-zero" x="' + (x - bw / 2) + '" y="' + (base - 2) + '" width="' + bw + '" height="2" rx="1"/>';
+        return;
+      }
       var rad = Math.min(3, bw / 2, base - top);
       bars += '<path class="bar ' + (o.cls || "") + '" d="M' + (x - bw / 2) + "," + base + "V" + (top + rad) +
         "Q" + (x - bw / 2) + "," + top + " " + (x - bw / 2 + rad) + "," + top + "H" + (x + bw / 2 - rad) +
@@ -404,29 +468,29 @@
     });
     host.innerHTML = '<svg viewBox="0 0 ' + f.W + " " + f.H + '" height="' + f.H + '" role="img" tabindex="0" aria-label="' +
       esc(o.label + ": " + rows.length + " days, latest " + num(ys[ys.length - 1])) + '">' + f.axes +
-      '<line class="cross" y1="' + f.M.t + '" y2="' + (f.H - f.M.b) + '" hidden/>' + bars + "</svg>";
+      '<rect class="hover-col" y="' + f.M.t + '" height="' + (f.H - f.M.t - f.M.b) + '" rx="3" hidden/>' +
+      '<line class="cross" y1="' + f.M.t + '" y2="' + (f.H - f.M.b) + '" hidden/>' + zeros + bars + "</svg>";
     attachHover(host, f, points, function (i) {
       return "<b>" + esc(D.dates[rows[i][0]]) + '</b><div class="row"><span>' + esc(o.unit) + "</span><span>" +
         esc(num(rows[i][1])) + "</span></div>";
-    });
+    }, { colW: Math.max(bw + 6, Math.min(stepW, 28)) });
   }
 
   function donut(segments, total, unit) {
-    var r = 46, c = 2 * Math.PI * r, sum = 0, out = "";
+    var r = 46, c = 2 * Math.PI * r, sum = 0, out = '<circle class="track" cx="60" cy="60" r="' + r + '" fill="none" stroke-width="11"/>';
     segments.forEach(function (s) { sum += s.v; });
-    var gap = segments.filter(function (s) { return s.v > 0; }).length > 1 ? 2 : 0, offset = 0;
+    var gap = segments.filter(function (s) { return s.v > 0; }).length > 1 ? 2.5 : 0, offset = 0;
     segments.forEach(function (s) {
       if (!s.v) return;
       var len = Math.max(0, (s.v / sum) * c - gap);
-      if (len < 1.5) len = 1.5;
-      out += '<circle cx="60" cy="60" r="' + r + '" fill="none" stroke="' + s.color + '" stroke-width="12" stroke-dasharray="' +
+      if (len < 2) len = 2;
+      out += '<circle cx="60" cy="60" r="' + r + '" fill="none" stroke="' + s.color + '" stroke-width="11" stroke-dasharray="' +
         len + " " + (c - len) + '" stroke-dashoffset="' + -offset + '" transform="rotate(-90 60 60)"/>';
       offset += (s.v / sum) * c;
     });
-    if (!sum) out = '<circle cx="60" cy="60" r="' + r + '" fill="none" stroke="var(--raised)" stroke-width="12"/>';
     return '<svg class="donut" viewBox="0 0 120 120" role="img" aria-label="' + esc(num(total) + " " + unit) + '">' + out +
-      '<text class="total" x="60" y="62" text-anchor="middle">' + esc(total < 1e5 ? num(total) : compact(total)) + "</text>" +
-      '<text class="unit" x="60" y="79" text-anchor="middle">' + esc(unit) + "</text></svg>";
+      '<text class="total" x="60" y="58" text-anchor="middle">' + esc(total < 1e5 ? num(total) : compact(total)) + "</text>" +
+      '<text class="unit" x="60" y="75" text-anchor="middle">' + esc(unit) + "</text></svg>";
   }
 
   var HEALTH_WORD = ["pass", "non-blocking fail", "blocking fail", "error", "skipped"];
@@ -438,15 +502,15 @@
     return '<span class="strip' + (big ? " big" : "") + '" role="img" aria-label="' +
       esc((codes.length - start) + " intervals, latest " + (codes.length ? HEALTH_WORD[codes[codes.length - 1]] : "none")) + '">' + out + "</span>";
   }
-  var HEALTH_KEY = '<div class="key">' + [["var(--green-mark)", "Pass", ".55"], ["var(--amber-mark)", "Non-blocking fail"],
-    ["var(--red-mark)", "Blocking fail or error"], ["var(--grey)", "Skipped", ".5"]].map(function (k) {
+  var HEALTH_KEY = '<div class="key">' + [["var(--green-mark)", "Pass", ".72"], ["var(--amber-mark)", "Non-blocking fail"],
+    ["var(--red-mark)", "Blocking fail or error"], ["var(--grey)", "Skipped", ".45"]].map(function (k) {
     return '<span><i style="background:' + k[0] + (k[2] ? ";opacity:" + k[2] : "") + '"></i>' + k[1] + "</span>";
   }).join("") + "</div>";
 
-  function chartCard(title, code, draw, tableRows, tableHead) {
+  function chartCard(title, code, draw, tableRows, tableHead, statHtml) {
     var card = h("section", { class: "panel chart-card" });
     card.innerHTML = '<div class="panel-head"><h3>' + esc(title) + "</h3>" + (code ? "<code>" + esc(code) + "</code>" : "") +
-      '<div class="end"><button type="button" class="btn" aria-pressed="false" title="Show as table">' + ICON.table +
+      '<div class="end">' + (statHtml || "") + '<button type="button" class="btn" aria-pressed="false" title="Show as table">' + ICON.table +
       '<span class="label">Table</span></button></div></div><div class="panel-body"><div class="chart"></div></div>';
     var body = card.querySelector(".panel-body"), host = card.querySelector(".chart"), btn = card.querySelector("button");
     var drawn = false;
@@ -470,15 +534,24 @@
   }
 
   function seriesCard(s) {
+    var lastVal = null, lastFlag = 0;
+    for (var i = s.values.length - 1; i >= 0; i--) {
+      if (s.values[i] != null) { lastVal = s.values[i]; lastFlag = s.flags[i] || 0; break; }
+    }
+    var isRate = s.metric === "null_rate";
+    var fmt = isRate ? function (v) { return v == null ? "-" : num(v) + " (" + (v * 100).toFixed(1) + "%)"; } : null;
+    var statCls = lastFlag & 2 ? " fail" : lastFlag & 1 ? " warn" : "";
+    var statHtml = lastVal != null ? '<span class="chart-stat' + statCls + '">Latest <b>' +
+      esc(isRate ? (lastVal * 100).toFixed(1) + "%" : num(lastVal)) + "</b></span>" : "";
     return chartCard(metricLabel(s.metric, s.column), s.metric, function (host) {
-      lineChart(host, s, { label: metricLabel(s.metric, s.column) });
+      lineChart(host, s, { label: metricLabel(s.metric, s.column), fmt: fmt });
     }, function () {
       return s.values.map(function (v, i) {
         var mean = s.means[i], sd = s.sds[i];
         var exp = mean != null && sd != null ? esc(num(mean - s.k * sd)) + " – " + esc(num(mean + s.k * sd)) : "-";
         return [esc(D.dates[s.dates[i]]), esc(num(v)), exp, s.flags[i] & 1 ? '<span class="pill warn">anomaly</span>' : ""];
       }).reverse();
-    }, ["Interval", "Value", "Expected", ""]);
+    }, ["Interval", "Value", "Expected", ""], statHtml);
   }
 
   // ---------------------------------------------------------------- windowed list
@@ -551,7 +624,7 @@
         return;
       }
       var view = scroller.clientHeight || 600;
-      var top = Math.max(0, scroller.scrollTop - 34);
+      var top = Math.max(0, scroller.scrollTop - 36);
       var first = Math.max(0, Math.floor(top / RH) - 20);
       if (expanded >= 0 && top > topOf(expanded) + RH) first = Math.max(0, Math.floor((top - expH) / RH) - 20);
       var last = Math.min(items.length, first + Math.ceil(view / RH) + 40);
@@ -559,7 +632,8 @@
       for (var i = first; i < last; i++) {
         var it = items[i], y = topOf(i);
         if (it && it.g !== undefined) {
-          html += '<div class="list-group" style="top:' + y + 'px">' + esc(it.g) + ' <span class="count">' + num(it.n) + "</span></div>";
+          var gdot = o.groupDot ? '<span class="dot ' + esc(o.groupDot(it.g)) + '"></span>' : "";
+          html += '<div class="list-group" style="top:' + y + 'px">' + gdot + esc(it.g) + ' <span class="count">' + num(it.n) + "</span></div>";
           continue;
         }
         var clickable = o.expand || o.href;
@@ -719,7 +793,7 @@
       return '<a href="#' + t[0] + '" data-view="' + t[0] + '">' + t[1] + (t[2] || "") + "</a>";
     }).join("") + "</nav>" +
     '<div class="top-end"><div class="jump"><input class="field" type="search" placeholder="Jump to model" aria-label="Jump to model" autocomplete="off">' +
-    '<div class="jump-list" hidden role="listbox"></div></div>' + lastRunChip() +
+    '<kbd class="kbd" aria-hidden="true">/</kbd><div class="jump-list" hidden role="listbox"></div></div>' + lastRunChip() +
     '<button type="button" class="btn theme" aria-label="Theme">' + ICON.theme + '<span class="label">Theme</span></button></div></header>' +
     '<div class="layout"><aside class="tree" aria-label="Models"></aside><main><div class="page"></div></main></div>';
   var page = app.querySelector(".page"), layoutEl = app.querySelector(".layout"), treeEl = app.querySelector(".tree");
@@ -740,7 +814,8 @@
     var input = app.querySelector(".jump input"), list = app.querySelector(".jump-list"), sel = 0, hits = [];
     function paint() {
       list.innerHTML = hits.length ? hits.map(function (m, i) {
-        return '<a role="option" href="#model?name=' + encodeURIComponent(m.name) + '" aria-selected="' + (i === sel) + '"><span class="dot ' + m.st + '"></span>' + esc(m.display) + "</a>";
+        return '<a role="option" href="#model?name=' + encodeURIComponent(m.name) + '" aria-selected="' + (i === sel) + '"><span class="dot ' + m.st + '"></span>' +
+          esc(m.display) + (m.owner ? '<span class="jump-owner">' + esc(m.owner) + "</span>" : "") + "</a>";
       }).join("") : '<div class="none">No matching models</div>';
     }
     input.addEventListener("input", function () {
@@ -919,26 +994,37 @@
         var c = D.signals[sg[0]];
         if (!c) return '<div class="signal"><h3>' + sg[1] + '</h3><div class="off">Not configured</div></div>';
         var total = c.pass + c.warn + c.fail;
+        var bar = total ? '<div class="sig-bar" aria-hidden="true">' + ["pass", "warn", "fail"].map(function (k) {
+          return c[k] ? '<i class="' + k + '" style="flex:' + c[k] + '"></i>' : "";
+        }).join("") + "</div>" : '<div class="sig-bar" aria-hidden="true"></div>';
         var split = ["pass", "warn", "fail"].map(function (k) {
-          return c[k] ? '<a class="' + k + '" href="' + sg[2] + k + (sg[0] === "audits" ? "" : "") + '" title="' + esc(num(c[k]) + " " + k) + '">' + num(c[k]) + "</a>" :
-            '<span class="zero">0</span>';
+          return c[k] ? '<a class="' + k + '" href="' + sg[2] + k + '" title="' + esc(num(c[k]) + " " + k) + '"><span class="dot ' + k + '"></span>' + num(c[k]) + "</a>" :
+            '<span class="zero" title="0 ' + k + '">0</span>';
         }).join("");
-        return '<div class="signal"><h3>' + sg[1] + '</h3><div class="total">' + num(total) + "<small>" + sg[3] + '</small></div><div class="split">' + split + "</div></div>";
+        return '<div class="signal"><h3>' + sg[1] + '</h3><div class="total">' + num(total) + "<small>" + sg[3] + "</small></div>" + bar + '<div class="split">' + split + "</div></div>";
       }).join("") + "</div>";
     page.appendChild(summary);
 
     var trends = h("div", { class: "grid three" });
     var series = [
-      ["Audit results per day", 1, "", "Audits"],
-      ["Failures per day", 2, "fail", "Blocking failures"],
-      ["Warnings and anomalies per day", 3, "warn", "Warnings and anomalies"]
+      ["Audit results per day", 1, "", "Audits", "latest"],
+      ["Failures per day", 2, "fail", "Blocking failures", "sum"],
+      ["Warnings and anomalies per day", 3, "warn", "Warnings and anomalies", "sum"]
     ];
     page.appendChild(trends);
     series.forEach(function (sr) {
-      var p = h("section", { class: "panel chart-card" });
-      p.innerHTML = '<div class="panel-head"><h3>' + sr[0] + '</h3></div><div class="panel-body"><div class="chart"></div></div>';
-      trends.appendChild(p);
       var rows = D.trend.map(function (r) { return [r[0], r[sr[1]]]; });
+      var stat = "";
+      if (rows.length) {
+        if (sr[4] === "latest") stat = '<span class="chart-stat">Latest <b>' + esc(num(rows[rows.length - 1][1])) + "</b></span>";
+        else {
+          var sum = rows.reduce(function (a, r) { return a + r[1]; }, 0);
+          stat = '<span class="chart-stat' + (sum ? " " + sr[2] : "") + '">' + rows.length + "d total <b>" + esc(num(sum)) + "</b></span>";
+        }
+      }
+      var p = h("section", { class: "panel chart-card" });
+      p.innerHTML = '<div class="panel-head"><h3>' + sr[0] + '</h3><div class="end">' + stat + '</div></div><div class="panel-body"><div class="chart"></div></div>';
+      trends.appendChild(p);
       barChart(p.querySelector(".chart"), rows, { cls: sr[2], label: sr[0], unit: sr[3] });
     });
 
@@ -953,19 +1039,21 @@
     p.appendChild(host);
     page.appendChild(p);
     var GROUP = { blocking: "Blocking failures and errors", error: "Blocking failures and errors", anomaly: "Anomalies at the latest interval", warning: "Non-blocking failures" };
+    var GROUP_DOT = { "Blocking failures and errors": "fail", "Anomalies at the latest interval": "warn", "Non-blocking failures": "warn" };
     function rowsFor(f) { return issues.filter(function (i) { return f === "all" || i.kind === f || (f === "blocking" && i.kind === "error"); }); }
     var list = new List(host, {
       cols: [{ label: "Model", w: "minmax(200px,1.3fr)" }, { label: "Signal", w: "minmax(180px,1.4fr)" }, { label: "Interval", w: "110px" },
-        { label: "Value", w: "minmax(120px,0.8fr)", num: true }, { label: "Severity", w: "110px" },
+        { label: "Value", w: "minmax(120px,0.8fr)", num: true }, { label: "Severity", w: "116px" },
         { label: "Downstream", w: "96px", num: true }],
-      rows: rowsFor(filter), group: function (i) { return GROUP[i.kind]; }, min: 860, empty: "No open issues",
+      rows: rowsFor(filter), group: function (i) { return GROUP[i.kind]; }, groupDot: function (g) { return GROUP_DOT[g] || ""; },
+      min: 860, empty: "No open issues",
       cells: function (i) {
         var m = models[i.model];
         var sig = i.kind === "anomaly" ? esc(metricLabel(i.signal, i.column)) + ' <span class="args"><code>' + esc(i.signal) + "</code></span>" : useLabel(i.use);
         var val = i.kind === "anomaly" ? '<span class="strong">' + esc(num(i.value)) + '</span><span class="exp">expected ' + esc(num(i.lo)) + " – " + esc(num(i.hi)) + "</span>" :
           '<span class="strong">' + esc(i.value == null ? "-" : plural(i.value, "row")) + '</span><span class="exp">expected 0</span>';
         var sev = i.kind === "anomaly" ? '<span class="pill warn">anomaly</span>' : kindPill(i.kind === "warning" ? "warn" : i.kind === "error" ? "error" : "fail");
-        return [m ? modelLink(m) + (m.owner ? ' <span class="sub">' + esc(m.owner) + "</span>" : "") : "-", sig, '<span class="mono">' + esc(i.interval || "-") + "</span>", val, sev,
+        return [m ? modelLink(m) + (m.owner ? '<span class="sub">· ' + esc(m.owner) + "</span>" : "") : "-", sig, '<span class="mono">' + esc(i.interval || "-") + "</span>", val, sev,
           i.impact ? '<a href="' + esc(lineageHash({ model: m ? m.name : "" })) + '">' + num(i.impact) + "</a>" : '<span class="muted">0</span>'];
       },
       expand: function (i) {
@@ -1049,22 +1137,29 @@
     var version = (D.incidents.find(function (i) { return i.model === m.i; }) || {}).version;
     page.innerHTML = '<div class="crumbs"><a href="#models">Models</a> / <a href="#models?schema=' + encodeURIComponent(m.group) + '">' + esc(m.group) + "</a></div>" +
       '<div class="model-head"><h1>' + esc(m.leaf) + "</h1>" + statusPill(m.st) + "</div>" +
-      '<ul class="facts"><li>Owner <b>' + esc(m.owner || "-") + "</b></li>" + (version ? "<li>Version <b class=\"mono\">" + esc(version) + "</b></li>" : "") +
-      "<li>Latest interval <b>" + esc(day(m.last)) + "</b></li><li>Audits <b>" + latestA.length + "</b></li><li>Failing <b>" + m.fails +
-      "</b></li><li>Anomalies <b>" + m.anoms + "</b></li><li>Downstream <b>" + num(m.impact || 0) + "</b></li></ul>";
+      '<ul class="facts"><li><span class="k">Owner</span><b>' + esc(m.owner || "-") + "</b></li>" +
+      (version ? '<li><span class="k">Version</span><b class="mono">' + esc(version) + "</b></li>" : "") +
+      '<li><span class="k">Latest interval</span><b class="mono">' + esc(day(m.last)) + "</b></li>" +
+      '<li><span class="k">Audits</span><b>' + latestA.length + "</b></li>" +
+      '<li><span class="k">Failing</span><b' + (m.fails ? ' class="fail"' : "") + ">" + m.fails + "</b></li>" +
+      '<li><span class="k">Anomalies</span><b' + (m.anoms ? ' class="warn"' : "") + ">" + m.anoms + "</b></li>" +
+      '<li><span class="k">Downstream</span><b>' + num(m.impact || 0) + "</b></li></ul>";
 
     if (m.raw.h[1].length) {
       var hp = panel("Interval health", '<div class="end">' + plural(m.raw.h[1].length, "interval") + "</div>");
-      hp.appendChild(h("div", { class: "panel-body" }, strip(m.healthDates, m.raw.h[1], true) + HEALTH_KEY));
+      var range = m.healthDates.length > 1 ? '<span class="strip-range">' + esc(day(m.healthDates[0])) + " → " + esc(day(m.healthDates[m.healthDates.length - 1])) + "</span>" : "";
+      hp.appendChild(h("div", { class: "panel-body" }, strip(m.healthDates, m.raw.h[1], true) + '<div class="strip-foot">' + HEALTH_KEY + range + "</div>"));
       page.appendChild(hp);
     }
     var grid = h("div", { class: "grid two" });
     var cards = [];
     if (m.raw.r[1].length) {
       var rd = undelta(m.raw.r[0]), rv = m.raw.r[1];
+      var lastDur = rv[rv.length - 1];
+      var durStat = lastDur != null ? '<span class="chart-stat">Latest <b>' + esc(duration(lastDur)) + "</b></span>" : "";
       cards.push(chartCard("Run duration", "", function (host) {
-        lineChart(host, { dates: rd, values: rv, k: 0 }, { label: "Run duration", unit: "ms" });
-      }, function () { return rv.map(function (v, i) { return [esc(D.dates[rd[i]]), esc(duration(v))]; }).reverse(); }, ["Interval", "Duration"]));
+        lineChart(host, { dates: rd, values: rv, k: 0 }, { label: "Run duration", integer: true, yFmt: function (v) { return duration(Math.max(0, Math.round(v))); }, fmt: duration });
+      }, function () { return rv.map(function (v, i) { return [esc(D.dates[rd[i]]), esc(duration(v))]; }).reverse(); }, ["Interval", "Duration"], durStat));
     }
     m.series.forEach(function (s) { cards.push(seriesCard(s)); });
     if (cards.length === 1) grid.className = "grid";
@@ -1224,7 +1319,7 @@
 
   // Lineage ------------------------------------------------------------------
 
-  var CARD_W = 284, CARD_H = 92, GAP_X = 64, GAP_Y = 14, MAX_NODES = 150, LAYER_MAX = 20;
+  var CARD_W = 288, CARD_H = 96, GAP_X = 68, GAP_Y = 14, MAX_NODES = 150, LAYER_MAX = 20;
 
   function hasIssue(n) { return n.st === "fail" || n.st === "warn"; }
   function nodeRank(a, b) {
@@ -1422,11 +1517,14 @@
   }
 
   function drawGraph(g, params, focus, onMore) {
-    var pad = 8, svgNodes = "", svgEdges = "";
+    var pad = 10, svgNodes = "", svgEdges = "", focusId = "n" + focus.i, mid = "arr" + (++UID);
+    var defs = '<defs>' +
+      '<marker id="' + mid + '" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path class="arrow" d="M0 1.2L7 4L0 6.8z"/></marker>' +
+      '<marker id="' + mid + 'a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path class="arrow active" d="M0 1.2L7 4L0 6.8z"/></marker></defs>';
     g.edges.forEach(function (e) {
-      var a = g.items[e[0]], b = g.items[e[1]];
-      var x1 = a.x + CARD_W + pad, y1 = a.y + CARD_H / 2 + pad, x2 = b.x + pad, y2 = b.y + CARD_H / 2 + pad, mx = (x1 + x2) / 2;
-      svgEdges += '<path class="edge" d="M' + x1 + "," + y1 + "C" + mx + "," + y1 + " " + mx + "," + y2 + " " + x2 + "," + y2 + '"/>';
+      var a = g.items[e[0]], b = g.items[e[1]], active = e[0] === focusId || e[1] === focusId;
+      var x1 = a.x + CARD_W + pad, y1 = a.y + CARD_H / 2 + pad, x2 = b.x + pad - 2, y2 = b.y + CARD_H / 2 + pad, mx = (x1 + x2) / 2;
+      svgEdges += '<path class="edge' + (active ? " active" : "") + '" marker-end="url(#' + mid + (active ? "a" : "") + ')" d="M' + x1 + "," + y1 + "C" + mx + "," + y1 + " " + mx + "," + y2 + " " + x2 + "," + y2 + '"/>';
     });
     Object.keys(g.items).forEach(function (id) {
       var it = g.items[id], x = it.x + pad, y = it.y + pad;
@@ -1437,14 +1535,14 @@
           nodeIssues(n).map(function (i) { return ", " + i[1]; }).join("");
         svgNodes += '<a class="node model' + (isFocus ? " focus" : "") + (n.model ? "" : " external") + '" data-name="' + esc(n.name) +
           '" href="' + esc(href) + '" aria-label="' + esc(label) + '"><title>' + esc([n.display + (n.kind ? " (" + n.kind + ")" : "")].concat(cardLines(n).slice(1).map(function (l) { return l[1]; })).join("\n")) + "</title>" +
-          '<rect x="' + x + '" y="' + y + '" width="' + CARD_W + '" height="' + CARD_H + '" rx="7"/>' +
-          '<circle class="dot ' + st + '" cx="' + (x + 14) + '" cy="' + (y + 18) + '" r="4.5"/>' +
-          '<text class="name" x="' + (x + 26) + '" y="' + (y + 22) + '">' + esc(clip(n.leaf, nameRoom(n))) + "</text>" +
-          (n.impact ? '<text class="impact" x="' + (x + CARD_W - 12) + '" y="' + (y + 22) + '" text-anchor="end">' + esc(impactLabel(n)) + "</text>" : "") +
+          '<rect x="' + x + '" y="' + y + '" width="' + CARD_W + '" height="' + CARD_H + '" rx="9"/>' +
+          '<circle class="dot ' + st + '" cx="' + (x + 15) + '" cy="' + (y + 19) + '" r="4"/>' +
+          '<text class="name" x="' + (x + 27) + '" y="' + (y + 23) + '">' + esc(clip(n.leaf, nameRoom(n))) + "</text>" +
+          (n.impact ? '<text class="impact" x="' + (x + CARD_W - 14) + '" y="' + (y + 23) + '" text-anchor="end">' + esc(impactLabel(n)) + "</text>" : "") +
           cardLines(n).map(function (line, k) {
-            var ly = y + 42 + k * 17, more = line[2] || "";
-            return '<text class="line ' + line[0] + '" x="' + (x + 26) + '" y="' + ly + '">' + esc(clip(line[1], more ? 32 : 40)) + "</text>" +
-              (more ? '<text class="line muted" x="' + (x + CARD_W - 12) + '" y="' + ly + '" text-anchor="end">' + esc(more) + "</text>" : "");
+            var ly = y + 44 + k * 18, more = line[2] || "";
+            return '<text class="line ' + line[0] + '" x="' + (x + 27) + '" y="' + ly + '">' + esc(clip(line[1], more ? 32 : 40)) + "</text>" +
+              (more ? '<text class="line muted" x="' + (x + CARD_W - 14) + '" y="' + ly + '" text-anchor="end">' + esc(more) + "</text>" : "");
           }).join("") +
           "</a>";
       } else {
@@ -1456,7 +1554,7 @@
     });
     var W = g.width + 2 * pad, H = g.height + 2 * pad;
     return '<svg viewBox="0 0 ' + W + " " + H + '" width="' + W + '" height="' + H + '" role="img" aria-label="' +
-      esc("Lineage of " + focus.display) + '">' + svgEdges + svgNodes + "</svg>";
+      esc("Lineage of " + focus.display) + '">' + defs + svgEdges + svgNodes + "</svg>";
   }
   function impactLabel(n) { return compact(n.impact) + " downstream"; }
   function nameRoom(n) {
@@ -1491,9 +1589,9 @@
       plural(focus.impact, "model") + " downstream</span>" + (focus.model ? '<div class="end"><a href="#model?name=' +
       encodeURIComponent(focus.name) + '">Model page</a></div>' : "") + "</div>" +
       '<div class="filters lineage-controls">' + viewSeg +
-      seg("depth", [["1", "1"], ["2", "2"], ["3", "3"], ["all", "All"]], params.depth) +
-      seg("dir", [["up", "Upstream"], ["both", "Both"], ["down", "Downstream"]], params.dir) +
-      seg("issues", [["", "All models"], ["1", "Issues only"]], params.issues) +
+      '<span class="ctl-group"><span class="ctl-label">Depth</span>' + seg("depth", [["1", "1"], ["2", "2"], ["3", "3"], ["all", "All"]], params.depth) + "</span>" +
+      '<span class="ctl-group"><span class="ctl-label">Direction</span>' + seg("dir", [["up", "Upstream"], ["both", "Both"], ["down", "Downstream"]], params.dir) + "</span>" +
+      '<span class="ctl-group"><span class="ctl-label">Show</span>' + seg("issues", [["", "All models"], ["1", "Issues only"]], params.issues) + "</span>" +
       '<span class="end shown"></span></div><div class="lineage-canvas"></div><div class="lineage-more" hidden></div>';
     page.appendChild(p);
     var depth = params.depth === "all" ? Infinity : +params.depth || 2;

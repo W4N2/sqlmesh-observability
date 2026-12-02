@@ -297,3 +297,33 @@ def test_model_page_and_lists_show_lineage(page: "Page", reports: t.Dict[str, st
     expect(page.locator(".list-head")).to_contain_text("Downstream")
     page.evaluate("location.hash = 'models'")
     expect(page.locator(".list-head")).to_contain_text("Downstream")
+
+
+def test_charts_show_band_edges_legend_and_keyboard_hover(
+    page: "Page", reports: t.Dict[str, str]
+) -> None:
+    _open(page, reports["scale"], "overview")
+    # Dashboard trend charts include latest/total stats, zero-day markers, and focus hover column.
+    expect(page.locator(".chart-card .chart-stat")).to_have_count(3)
+    failures_svg = page.locator(".chart-card .chart svg").nth(1)
+    assert failures_svg.locator(".bar-zero").count() > 0
+    failures_svg.focus()
+    expect(failures_svg.locator(".hover-col")).to_be_visible()
+    expect(page.locator(".chart-card .tip").nth(1)).to_be_visible()
+
+    # Model metric charts draw expected band edges, legend, latest value, and active hover dot.
+    _open(page, reports["demo"], "model?name=%22demo%22.%22analytics%22.%22orders%22")
+    row_count = page.locator(".chart-card", has_text="Row count")
+    expect(row_count.locator(".chart-stat")).to_contain_text("Latest")
+    expect(row_count.locator(".chart-key")).to_contain_text("Expected band")
+    assert row_count.locator("path.band-edge").count() == 2
+    assert row_count.locator("path.area").count() >= 1
+
+    svg = row_count.locator(".chart svg")
+    svg.focus()
+    expect(svg.locator(".hover-pt")).to_be_visible()
+    tip = row_count.locator(".tip")
+    expect(tip).to_be_visible()
+    latest_text = tip.text_content() or ""
+    svg.press("ArrowLeft")
+    assert (tip.text_content() or "") != latest_text
