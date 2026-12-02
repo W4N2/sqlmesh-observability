@@ -447,7 +447,10 @@ def main() -> int:
                 if database:
                     _motherduck(f"DROP DATABASE IF EXISTS {database}")
             if child.returncode != 0:
+                log = workdir / f"{mode}-stderr.log"
+                log.write_text(child.stderr)
                 print(child.stderr[-4000:], file=sys.stderr)
+                print(f"Full output: {log}", file=sys.stderr)
                 return 1
             results[mode].append(json.loads(child.stdout.strip().splitlines()[-1]))
     print(summarize(results, modes))

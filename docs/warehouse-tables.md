@@ -19,6 +19,7 @@ Names are created in the warehouse's case for unquoted names, so they read witho
 | `metrics` | metric value per model version and interval | `monitors` (`volume`, `freshness`, `columns`) |
 | `schema_columns` | declared column of a snapshot | `monitors={"schema": True}` |
 | `schema_changes` | column added, removed, or retyped between a snapshot and its ancestor | `monitors={"schema": True}` |
+| `time_columns` | model table whose time column type SQLMesh does not declare | `monitors` (`volume`, `columns`), when a model reads an undeclared source |
 | `schema_version` | layout version of these tables | the writer |
 | `alert_watermarks` | environment that `monitor` has alerted up to | `sqlmesh-observe monitor` only |
 
@@ -61,10 +62,12 @@ is "in prod" when they read, by joining versions to the environment's snapshots 
 
 Rows are written when each plan or run finishes, before the `sqlmesh` command returns, so a
 scheduled `sqlmesh run` is saved before its process exits. The wait is capped at 60 seconds, and
-anything not written by then is retried when the process exits. Writing the same invocation again
+anything not written by then is retried when the process exits. On DuckDB and MotherDuck the wait
+is not capped: SQLMesh shares one connection per database there, so the write must finish before
+SQLMesh uses the connection again. Writing the same invocation again
 replaces its rows, and a failed write never changes the SQLMesh result.
 
 ## Upgrades
 
-`schema_version` holds the table layout version, currently 2. Older logs are upgraded in place on
+`schema_version` holds the table layout version, currently 3. Older logs are upgraded in place on
 the next write.

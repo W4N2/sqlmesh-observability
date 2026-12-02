@@ -129,6 +129,7 @@ reads it only through SQLMesh's state reader and never writes to it.
 | [CLI reference](https://w4n2.github.io/sqlmesh-observability/cli/) | `status`, `report`, `serve`, `monitor`, `init-audits` |
 | [Warehouses](https://w4n2.github.io/sqlmesh-observability/warehouses/) | Supported warehouses, grants, login, and table name case |
 | [Warehouse tables](https://w4n2.github.io/sqlmesh-observability/warehouse-tables/) | The tables the package writes |
+| [Performance](https://w4n2.github.io/sqlmesh-observability/performance/) | What it adds to plans and runs, measured on 550 models |
 | [Known limitations](https://w4n2.github.io/sqlmesh-observability/limitations/) | What isn't covered yet |
 
 ## How it works

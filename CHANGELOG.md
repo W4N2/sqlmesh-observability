@@ -18,6 +18,27 @@ not in a SQLMesh release yet. The pre-releases below are tested against SQLMesh 
   with clamped tooltips; dashboard bar charts show zero-day baseline markers, summary stats, and
   column hover highlights; lineage graphs add directional arrows, focus-edge highlighting, and
   labeled filter groups.
+- **Fewer warehouse queries per run.** The passive monitors measure up to 50 tables per query
+  instead of one query per table, and each run replaces earlier metric and schema rows in a few
+  statements instead of one or two per model. A time column whose type SQLMesh does not know (a
+  model over an undeclared source) is described once per table and remembered in a new
+  `time_columns` log table, instead of on every run. On a 550-model project this cuts the
+  package's queries per daily run from 2,289 to 43; on MotherDuck the package adds 4.5s to a 78s
+  daily run. See [Performance](https://w4n2.github.io/sqlmesh-observability/performance/). The log upgrades itself on the next
+  write.
+
+### Added
+
+- `scripts/benchmark.py`: builds a generated project of any size and measures what the package
+  adds to plans and runs, on DuckDB or MotherDuck.
+
+### Fixed
+
+- **DuckDB and MotherDuck:** a write that took longer than `flush_timeout` (60s) kept running
+  after the plan or run moved on, on the same connection SQLMesh was using, which could break
+  SQLMesh's own queries. On these engines a plan or run now waits until the write finishes.
+- The schema monitor recorded only one of several models whose queries and settings were
+  identical, because their snapshot identifiers are the same.
 
 ## [0.1.0a8] - 2026-12-02
 

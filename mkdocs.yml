@@ -49,6 +49,7 @@ nav:
       - CLI: cli.md
       - Warehouses: warehouses.md
       - Warehouse tables: warehouse-tables.md
+      - Performance: performance.md
       - Known limitations: limitations.md
   - Contributing:
       - Verification checklist: verification.md
