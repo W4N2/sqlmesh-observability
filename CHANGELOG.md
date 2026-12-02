@@ -10,6 +10,8 @@ not in a SQLMesh release yet. The pre-releases below are tested against SQLMesh 
 
 ## [Unreleased]
 
+## [0.1.0a8] - 2026-12-02
+
 ### Added
 
 - A `relationships` audit, the same check as dbt's `relationships` test, which SQLMesh has no
@@ -145,7 +147,8 @@ First release on PyPI.
 - `sqlmesh-observe monitor`: one grouped message per owner for new failures and anomalies.
 - A tag-triggered release workflow with PyPI trusted publishing.
 
-[Unreleased]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0a7...HEAD
+[Unreleased]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0a8...HEAD
+[0.1.0a8]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0a7...v0.1.0a8
 [0.1.0a7]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0a6...v0.1.0a7
 [0.1.0a6]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0a5...v0.1.0a6
 [0.1.0a5]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0a4...v0.1.0a5
