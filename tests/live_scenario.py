@@ -93,7 +93,8 @@ MODEL (
     not_null(columns := (id)),
     volume_anomaly(time_column := ds, source := __OBS__.events),
     relationships(column := id, to := __RAW__.src, field := id),
-    row_count_matches(to := __RAW__.src, to_condition := ds BETWEEN @start_ds AND @end_ds)
+    row_count_matches(to := __RAW__.src, to_condition := ds BETWEEN @start_ds AND @end_ds),
+    dimension_anomaly(dimension := status, time_column := ds, source := __OBS__.events)
   )
 );
 
@@ -188,6 +189,10 @@ def run(tmp_path: Path, engine: Engine) -> None:
             "2024-01-15"
         ]
         assert all(a.blocking is False for a in volume)
+        dimension = [a for a in events.audits if a.audit_name == "dimension_anomaly"]
+        assert [(a.interval_start or "")[:10] for a in dimension if a.status == "fail"] == [
+            "2024-01-15"
+        ]
 
         (series,) = [s for s in events.metrics if s.metric_name == "row_count"]
         assert series.points[-1].value == 500 and series.points[-1].anomaly

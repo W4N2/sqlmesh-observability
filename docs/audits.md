@@ -1,7 +1,7 @@
 # Audits
 
-The package ships five SQLMesh audits. Three work like Elementary's `volume_anomalies`,
-`freshness_anomalies`, and `column_anomalies` tests. [`relationships`](#relationships) and
+The package ships six SQLMesh audits. Four work like Elementary's `volume_anomalies`,
+`freshness_anomalies`, `column_anomalies`, and `dimension_anomalies` tests. [`relationships`](#relationships) and
 [`row_count_matches`](#row_count_matches) work like dbt's `relationships` and dbt_utils'
 `equal_rowcount`, which SQLMesh has no built-ins for. They are ordinary SQLMesh
 audits, so they run on every plan and run, and a blocking one stops a plan before promotion.
@@ -19,8 +19,8 @@ sqlmesh-observe init-audits
 ```
 
 This writes `audits/volume_anomaly.sql`, `audits/freshness_anomaly.sql`,
-`audits/column_anomaly.sql`, `audits/relationships.sql`, `audits/row_count_matches.sql`, and
-`macros/observability_audits.py`. Then attach the audits per
+`audits/column_anomaly.sql`, `audits/dimension_anomaly.sql`, `audits/relationships.sql`,
+`audits/row_count_matches.sql`, and `macros/observability_audits.py`. Then attach the audits per
 model:
 
 ```sql
@@ -39,7 +39,7 @@ MODEL (
 `source` must name the audited model itself. A named model resolves to the same version's
 table with its full history, while `@this_model` would only see the interval being processed.
 
-The three anomaly audits are non-blocking by default. Add `blocking := true` to make a failure
+The four anomaly audits are non-blocking by default. Add `blocking := true` to make a failure
 stop the plan.
 
 ## `volume_anomaly`
@@ -83,6 +83,29 @@ A day with no value is neither flagged nor used as history. That covers a day wi
 a `mean` day where every value is null. Missing data is `volume_anomaly`'s job. An unknown
 `metric` is an audit error, and SQLMesh fails the plan on any audit error, even for a
 non-blocking audit.
+
+## `dimension_anomaly`
+
+Flags a day where one value of a column, such as a country or a source system, has an unusual
+row count compared with that value's own history. It catches one segment vanishing while the
+table's total looks normal, which `volume_anomaly` cannot see.
+
+```sql
+audits (
+  dimension_anomaly(dimension := country, time_column := order_date, source := analytics.orders)
+)
+```
+
+It takes every `volume_anomaly` argument, applied to each value's daily counts, plus:
+
+| Argument | Default | Meaning |
+| --- | --- | --- |
+| `dimension` | required | The column, or an expression, whose values are scored separately. NULL counts as its own value. |
+| `max_dimensions` | `100` | Score only this many values: the ones with the most rows over the training window and the processed interval. |
+
+A day with no rows for a value counts as 0, so a value that disappears is caught. A value seen
+for the first time is scored against zeros, so it is flagged on its first day. Each flagged row
+names the day, the value, and its count.
 
 ## `relationships`
 
