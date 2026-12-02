@@ -230,19 +230,66 @@ def _find_column(columns: t.Sequence[t.Tuple[str, str]], wanted: str) -> t.Optio
     return None
 
 
-def _interval_filter(run: "ModelRun", adapter: "EngineAdapter") -> t.Optional[exp.Expression]:
+def _declared_type(run: "ModelRun", dialect: str) -> t.Optional[t.Tuple[str, exp.DataType]]:
+    """The time column's declared name and type, or None when not known."""
+    wanted = (run.time_column or "").lower()
+    for name, kind in run.columns:
+        if name.lower() != wanted or not kind:
+            continue
+        try:
+            parsed = exp.DataType.build(kind, dialect=dialect)
+        except Exception:
+            return None
+        if parsed.is_type(exp.DataType.Type.UNKNOWN, exp.DataType.Type.NULL):
+            return None
+        return name, parsed
+    return None
+
+
+@dataclass
+class TimeColumnTypes:
+    """Time column name and type per physical table, for tables whose declared types are unknown.
+
+    ``known`` comes from the log's ``time_columns`` table; ``learned`` holds what this write had
+    to describe, for the writer to store. Physical tables are versioned, so an entry never goes
+    stale.
+    """
+
+    known: t.Dict[str, t.Tuple[str, str]] = field(default_factory=dict)
+    learned: t.Dict[str, t.Tuple[str, str]] = field(default_factory=dict)
+
+
+def _interval_filter(
+    run: "ModelRun", adapter: "EngineAdapter", types: t.Optional[TimeColumnTypes] = None
+) -> t.Optional[exp.Expression]:
     """SQLMesh's own interval predicate (``Model.render_query``), rebuilt from plain values.
 
-    The time column's type comes from the physical table, as SQLMesh's audit rendering does.
+    The time column's name and type come from the columns SQLMesh declared for the snapshot, which
+    are the physical table's. Only when those are missing or unknown is the table described: one
+    query fewer per model on every run.
     """
     from sqlmesh.utils.date import make_inclusive, to_time_column
 
     assert run.time_column is not None and run.physical_table is not None
     if run.interval_start is None or run.interval_end is None:
         return None
-    types = adapter.columns(run.physical_table)
-    # The table's own spelling, which a quoted query must use on case-sensitive engines.
-    found = next(((k, v) for k, v in types.items() if k.lower() == run.time_column.lower()), None)
+    found = _declared_type(run, adapter.dialect)
+    cached = None
+    if types is not None:
+        cached = types.known.get(run.physical_table) or types.learned.get(run.physical_table)
+    if found is None and cached is not None:
+        try:
+            found = cached[0], exp.DataType.build(cached[1], dialect=adapter.dialect)
+        except Exception:
+            found = None
+    if found is None:
+        described = adapter.columns(run.physical_table)
+        # The table's own spelling, which a quoted query must use on case-sensitive engines.
+        found = next(
+            ((k, v) for k, v in described.items() if k.lower() == run.time_column.lower()), None
+        )
+        if found is not None and types is not None:
+            types.learned[run.physical_table] = (found[0], found[1].sql(dialect=adapter.dialect))
     if found is None:
         return None
     time_name, time_type = found
@@ -269,33 +316,133 @@ def collect_metrics(
     data_adapter: "EngineAdapter",
     log_adapter: "EngineAdapter",
     settings: MonitorSettings,
+    types: t.Optional[TimeColumnTypes] = None,
 ) -> t.List[t.Dict[str, t.Any]]:
     """Run the read-only metric queries for ``invocation`` and return ``metrics`` rows.
 
     ``log_adapter`` is unused here; it is passed so callers (and tests) see one signature.
     """
     now = datetime.datetime.now(datetime.timezone.utc)
+    measures = [
+        _Measure(run, data_adapter, now, types)
+        for run in _candidates(invocation)
+        if (run.kind or "") not in _NO_VOLUME_KINDS
+    ]
     rows: t.List[t.Dict[str, t.Any]] = []
-    for run in _candidates(invocation):
-        if (run.kind or "") in _NO_VOLUME_KINDS:
-            continue
-        measure = _Measure(run, data_adapter, now)
-        if settings.volume is not None:
-            rows.extend(measure.volume())
-        if settings.freshness is not None:
-            rows.extend(measure.freshness(settings.freshness))
-        pairs = settings.columns_for(run.model_name)
+    if settings.volume is not None:
+        rows.extend(_volume(measures, data_adapter))
+    if settings.freshness is not None:
+        rows.extend(_freshness(measures, data_adapter, settings.freshness))
+    for measure in measures:
+        pairs = settings.columns_for(measure.run.model_name)
         if pairs:
             rows.extend(measure.columns(pairs))
+    return rows
+
+
+# --- Batching -------------------------------------------------------------------------------------
+
+# Tables measured per query. One UNION ALL of per-table aggregates replaces one round trip per
+# table: on a cloud warehouse each round trip costs ~0.1-0.5 s, and a run can measure hundreds of
+# tables. Each branch keeps its own WHERE, so partition pruning is unchanged.
+_BATCH = 50
+
+
+def _fetch_batch(adapter: "EngineAdapter", queries: t.Sequence[exp.Select]) -> t.Dict[int, t.Any]:
+    """Run ``SELECT <index>, <value> ...`` queries as one UNION ALL: ``{index: value}``."""
+    union: exp.Query = queries[0]
+    for query in queries[1:]:
+        union = exp.union(union, query, distinct=False)
+    return {int(index): value for index, value in adapter.fetchall(union, quote_identifiers=True)}
+
+
+def _batched(
+    measures: t.Sequence["_Measure"],
+    adapter: "EngineAdapter",
+    query: t.Callable[["_Measure", int], t.Optional[exp.Select]],
+    row: t.Callable[["_Measure", t.Any], t.Dict[str, t.Any]],
+    alone: t.Callable[["_Measure"], t.List[t.Dict[str, t.Any]]],
+) -> t.List[t.Dict[str, t.Any]]:
+    """Measure in batches; a measure whose query cannot be built, or whose batch fails, is
+    measured alone so its error is recorded against its own model."""
+    rows: t.List[t.Dict[str, t.Any]] = []
+    for start in range(0, len(measures), _BATCH):
+        chunk = measures[start : start + _BATCH]
+        queries: t.Dict[int, exp.Select] = {}
+        for index, measure in enumerate(chunk):
+            try:
+                built = query(measure, index)
+            except Exception:
+                built = None
+            if built is None:
+                rows.extend(alone(measure))
+            else:
+                queries[index] = built
+        if not queries:
+            continue
+        try:
+            values = _fetch_batch(adapter, list(queries.values()))
+        except Exception:
+            logger.debug("sqlmesh-observability: batched metrics failed", exc_info=True)
+            for index in queries:
+                rows.extend(alone(chunk[index]))
+            continue
+        rows.extend(row(chunk[index], values.get(index)) for index in queries)
+    return rows
+
+
+def _volume(
+    measures: t.Sequence["_Measure"], adapter: "EngineAdapter"
+) -> t.List[t.Dict[str, t.Any]]:
+    return _batched(
+        measures,
+        adapter,
+        lambda m, i: m.volume_query(i),
+        lambda m, value: m.volume_row(value),
+        lambda m: m.volume(),
+    )
+
+
+def _freshness(
+    measures: t.Sequence["_Measure"], adapter: "EngineAdapter", settings: FreshnessSettings
+) -> t.List[t.Dict[str, t.Any]]:
+    """Batched by the column's declared type, so every branch of a UNION ALL has the same type."""
+    by_type: t.Dict[str, t.List[_Measure]] = {}
+    for measure in measures:
+        column = measure.freshness_column(settings)
+        if column is not None:
+            by_type.setdefault(measure.declared_type(column), []).append(measure)
+    rows: t.List[t.Dict[str, t.Any]] = []
+    for kind, group in by_type.items():
+        if not kind:  # type unknown: alone, so mismatched branches never meet
+            for measure in group:
+                rows.extend(measure.freshness(settings))
+            continue
+        rows.extend(
+            _batched(
+                group,
+                adapter,
+                lambda m, i: m.freshness_query(i, settings),
+                lambda m, value: m.freshness_row(value),
+                lambda m: m.freshness(settings),
+            )
+        )
     return rows
 
 
 class _Measure:
     """Metric queries for one model interval run."""
 
-    def __init__(self, run: "ModelRun", adapter: "EngineAdapter", now: datetime.datetime) -> None:
+    def __init__(
+        self,
+        run: "ModelRun",
+        adapter: "EngineAdapter",
+        now: datetime.datetime,
+        types: t.Optional[TimeColumnTypes] = None,
+    ) -> None:
         self.run = run
         self.adapter = adapter
+        self.types = types
         self.table = exp.to_table(str(run.physical_table), dialect=adapter.dialect)
         self.base = {
             "invocation_id": run.invocation_id,
@@ -321,33 +468,60 @@ class _Measure:
         """``SELECT ... FROM table`` over the evaluated interval, or the whole table."""
         query = exp.select(*projections).from_(self.table)
         if self.run.time_column:
-            where = _interval_filter(self.run, self.adapter)
+            where = _interval_filter(self.run, self.adapter, self.types)
             if where is None:
                 raise ValueError("no interval filter for a time-partitioned model")
             query = query.where(where)
         return query
 
+    @staticmethod
+    def _indexed(index: t.Optional[int], value: exp.Expr) -> t.List[exp.Expr]:
+        if index is None:
+            return [value]
+        return [exp.Literal.number(index).as_("obs_index"), value.as_("obs_value")]
+
+    def volume_query(self, index: t.Optional[int] = None) -> exp.Select:
+        return self._interval_query(*self._indexed(index, exp.func("COUNT", exp.Star())))
+
+    def volume_row(self, count: t.Any) -> t.Dict[str, t.Any]:
+        return self._row(ROW_COUNT, metric_value=float(count or 0))
+
     def volume(self) -> t.List[t.Dict[str, t.Any]]:
         try:
-            count = _first(self._fetchone(self._interval_query(exp.func("COUNT", exp.Star()))))
-            return [self._row(ROW_COUNT, metric_value=float(count or 0))]
+            return [self.volume_row(_first(self._fetchone(self.volume_query())))]
         except Exception as error:
             logger.debug("sqlmesh-observability: row count failed", exc_info=True)
             return [self._row(ROW_COUNT, error_message=str(error))]
 
-    def freshness(self, settings: FreshnessSettings) -> t.List[t.Dict[str, t.Any]]:
+    def freshness_column(self, settings: FreshnessSettings) -> t.Optional[str]:
+        """The model's freshness column as the table spells it, or None to skip the model."""
         wanted = settings.column_for(self.run.model_name)
-        column = _find_column(self.run.columns, wanted) if wanted else None
+        return _find_column(self.run.columns, wanted) if wanted else None
+
+    def declared_type(self, column: str) -> str:
+        return next((kind for name, kind in self.run.columns if name == column), "") or ""
+
+    def freshness_query(
+        self, index: t.Optional[int], settings: FreshnessSettings
+    ) -> t.Optional[exp.Select]:
+        column = self.freshness_column(settings)
         if column is None:
+            return None
+        latest = exp.func("MAX", exp.column(column))
+        return exp.select(*self._indexed(index, latest)).from_(self.table)
+
+    def freshness_row(self, latest: t.Any) -> t.Dict[str, t.Any]:
+        at = _naive_utc(latest)
+        executed = _naive_utc(_ms_to_datetime(self.run.execution_time))
+        value = None if at is None or executed is None else (executed - at).total_seconds()
+        return self._row(FRESHNESS_LAG, metric_value=value)
+
+    def freshness(self, settings: FreshnessSettings) -> t.List[t.Dict[str, t.Any]]:
+        query = self.freshness_query(None, settings)
+        if query is None:
             return []  # the model has no such column: skip without error
         try:
-            query = exp.select(exp.func("MAX", exp.column(column))).from_(self.table)
-            latest = _naive_utc(_first(self._fetchone(query)))
-            executed = _naive_utc(_ms_to_datetime(self.run.execution_time))
-            value = (
-                None if latest is None or executed is None else (executed - latest).total_seconds()
-            )
-            return [self._row(FRESHNESS_LAG, metric_value=value)]
+            return [self.freshness_row(_first(self._fetchone(query)))]
         except Exception as error:
             logger.debug("sqlmesh-observability: freshness query failed", exc_info=True)
             return [self._row(FRESHNESS_LAG, error_message=str(error))]
@@ -400,7 +574,7 @@ class _Measure:
         return rows
 
 
-# --- Schema diffing (writer thread) ------------------------------------------------------------
+# --- Schema diffing (writer thread) ---------------------------------------------------------------
 
 
 @dataclass

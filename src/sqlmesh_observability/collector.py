@@ -335,8 +335,11 @@ class Collector:
             logger.debug("sqlmesh-observability: could not capture schema", exc_info=True)
             return
         with self._lock:
+            # A snapshot identifier is unique only within its model: two models with the same
+            # query and settings share one.
+            key = (capture.model_name, capture.snapshot_id)
             invocation.schemas[:] = [
-                s for s in invocation.schemas if s.snapshot_id != capture.snapshot_id
+                s for s in invocation.schemas if (s.model_name, s.snapshot_id) != key
             ]
             invocation.schemas.append(capture)
 

@@ -73,6 +73,20 @@ class LogTables:
             target_columns_to_types=self.columns(columns),
         )
 
+    def insert_values(
+        self,
+        table: exp.Table,
+        rows: t.Sequence[t.Tuple[exp.Expression, ...]],
+        columns: t.Mapping[str, exp.DataType],
+    ) -> None:
+        """Insert literal rows. Only the names are normalized: the rows are used as given, so a
+        large insert is not copied."""
+        types = self.columns(columns)
+        names = list(types)
+        values = exp.values(rows, alias="_rows", columns=names)
+        query = exp.select(*(exp.column(name) for name in names)).from_(values)
+        self.adapter.insert_append(self.normalize(table), query, target_columns_to_types=types)
+
     def transaction(self) -> t.ContextManager[None]:
         return self.adapter.transaction()
 

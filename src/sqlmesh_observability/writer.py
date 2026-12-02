@@ -31,8 +31,9 @@ if t.TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 2  # 2: metrics, schema_columns, schema_changes
+SCHEMA_VERSION = 3  # 2: metrics, schema_columns, schema_changes; 3: time_columns
 _INSERT_CHUNK = 500
+_DELETE_CHUNK = 100
 
 
 def _types(**columns: str) -> t.Dict[str, exp.DataType]:
@@ -127,6 +128,12 @@ TABLES: t.Dict[str, t.Dict[str, exp.DataType]] = {
         new_type="TEXT",
         recorded_at="TIMESTAMP",
     ),
+    "time_columns": _types(
+        physical_table="TEXT",
+        column_name="TEXT",
+        data_type="TEXT",
+        recorded_at="TIMESTAMP",
+    ),
 }
 INVOCATION_TABLES = ("invocations", "model_runs", "audit_results", "audit_samples")
 
@@ -135,6 +142,37 @@ def _ms_to_datetime(value: t.Optional[int]) -> t.Optional[datetime.datetime]:
     if value is None:
         return None
     return datetime.datetime.fromtimestamp(value / 1000, tz=datetime.timezone.utc)
+
+
+class _Literals:
+    """Literals for one column, cast only where an engine could infer the wrong type.
+
+    Every value is cast when needed, not always: a run writes thousands of values, and building
+    and printing a CAST for each one was most of the writer's time. A NULL, a timestamp, or a
+    number going into a column of another numeric type is cast; strings into text, integers into
+    integers, floats into doubles, and booleans into booleans are written as plain literals.
+    """
+
+    def __init__(self, kind: exp.DataType) -> None:
+        self.kind = kind
+        self.plain: t.Tuple[type, ...] = ()
+        if kind.is_type(*exp.DataType.TEXT_TYPES):
+            self.plain = (str,)
+        elif kind.is_type(*exp.DataType.INTEGER_TYPES):
+            self.plain = (int,)
+        elif kind.is_type(exp.DataType.Type.DOUBLE, exp.DataType.Type.FLOAT):
+            self.plain = (float,)
+        elif kind.is_type(exp.DataType.Type.BOOLEAN):
+            self.plain = (bool,)
+
+    def __call__(self, value: t.Any) -> exp.Expression:
+        if value is not None and type(value) in self.plain:
+            if isinstance(value, bool):
+                return exp.Boolean(this=value)
+            if isinstance(value, str):
+                return exp.Literal.string(value)
+            return exp.Literal.number(value)
+        return _literal(value, self.kind)
 
 
 def _literal(value: t.Any, kind: exp.DataType) -> exp.Expression:
@@ -201,10 +239,31 @@ class Writer:
         done = threading.Event()
         self._ensure_thread()
         self._queue.put((invocation, done))
-        written = done.wait(self.flush_timeout if timeout is None else timeout)
+        written = done.wait(self.wait_timeout() if timeout is None else timeout)
         self.warn()
         self.summarize()
         return written
+
+    def wait_timeout(self) -> t.Optional[float]:
+        """How long a plan or run waits for its write: ``flush_timeout``, or for as long as the
+        write takes when the writer would share SQLMesh's own connection.
+
+        SQLMesh gives every DuckDB or MotherDuck adapter for the same database one shared
+        connection. A write still running after the plan stopped waiting would then query on
+        SQLMesh's connection from another thread, which breaks SQLMesh's own queries.
+        """
+        from sqlmesh.core.config.connection import BaseDuckDBConnectionConfig
+
+        try:
+            connections = [
+                self.config.get_connection(self.gateway),
+                self.config.get_connection(),  # the monitors query the default gateway
+            ]
+        except Exception:
+            return self.flush_timeout
+        if any(isinstance(c, BaseDuckDBConnectionConfig) for c in connections):
+            return None
+        return self.flush_timeout
 
     # --- Failures --------------------------------------------------------------------------
 
@@ -341,10 +400,12 @@ class Writer:
         settings = self.monitors
         if settings.collects_metrics:
             try:
+                types = monitors.TimeColumnTypes(known=self._time_column_types(log, invocation))
                 rows = monitors.collect_metrics(
-                    invocation, self._sample_adapter(), adapter, settings
+                    invocation, self._sample_adapter(), adapter, settings, types
                 )
                 self._replace_metrics(log, rows)
+                self._store_time_column_types(log, types.learned)
                 if self.console_summary:
                     self._record_news(self._new_anomalies(log, rows))
             except Exception as error:
@@ -354,6 +415,40 @@ class Writer:
                 self._write_schemas(invocation, log)
             except Exception as error:
                 self._failed("could not write schema changes", error)
+
+    def _time_column_types(
+        self, adapter: LogTables, invocation: "Invocation"
+    ) -> t.Dict[str, t.Tuple[str, str]]:
+        """Stored time column types for the invocation's tables: one query per 500 tables."""
+        tables = sorted(
+            {r.physical_table for r in invocation.models if r.time_column and r.physical_table}
+        )
+        found: t.Dict[str, t.Tuple[str, str]] = {}
+        for start in range(0, len(tables), _INSERT_CHUNK):
+            chunk = tables[start : start + _INSERT_CHUNK]
+            query = (
+                exp.select("physical_table", "column_name", "data_type")
+                .from_(self._table("time_columns"))
+                .where(exp.column("physical_table").isin(*(exp.Literal.string(n) for n in chunk)))
+            )
+            for table, column, kind in adapter.fetchall(query):
+                found[str(table)] = (str(column), str(kind))
+        return found
+
+    def _store_time_column_types(
+        self, adapter: LogTables, learned: t.Mapping[str, t.Tuple[str, str]]
+    ) -> None:
+        if not learned:
+            return
+        now = datetime.datetime.now(datetime.timezone.utc)
+        rows = [
+            {"physical_table": table, "column_name": column, "data_type": kind, "recorded_at": now}
+            for table, (column, kind) in sorted(learned.items())
+        ]
+        where = exp.column("physical_table").isin(*(exp.Literal.string(t) for t in learned))
+        with adapter.transaction():
+            adapter.delete_from(self._table("time_columns"), where)
+            self._insert(adapter, "time_columns", rows)
 
     def _replace_metrics(self, adapter: LogTables, rows: t.List[t.Dict[str, t.Any]]) -> None:
         """Latest wins per (model, version, interval_start, metric, column)."""
@@ -365,23 +460,28 @@ class Writer:
             groups.setdefault(key, []).append(row["interval_start"])
         timestamp = TABLES["metrics"]["interval_start"]
         table = self._table("metrics")
-        with adapter.transaction():
-            for (model_name, version, metric_name, column_name), starts in groups.items():
-                where = exp.and_(
-                    exp.column("model_name").eq(exp.Literal.string(model_name)),
-                    exp.column("version").eq(exp.Literal.string(version)),
-                    exp.column("metric_name").eq(exp.Literal.string(metric_name)),
-                    exp.column("column_name").eq(exp.Literal.string(column_name)),
+        conditions = []
+        for (model_name, version, metric_name, column_name), starts in groups.items():
+            where = exp.and_(
+                exp.column("model_name").eq(exp.Literal.string(model_name)),
+                exp.column("version").eq(exp.Literal.string(version)),
+                exp.column("metric_name").eq(exp.Literal.string(metric_name)),
+                exp.column("column_name").eq(exp.Literal.string(column_name)),
+            )
+            known = [s for s in starts if s is not None]
+            matches: t.List[exp.Expression] = []
+            if known:
+                matches.append(
+                    exp.column("interval_start").isin(*(_literal(s, timestamp) for s in known))
                 )
-                known = [s for s in starts if s is not None]
-                matches: t.List[exp.Expression] = []
-                if known:
-                    matches.append(
-                        exp.column("interval_start").isin(*(_literal(s, timestamp) for s in known))
-                    )
-                if len(known) < len(starts):
-                    matches.append(exp.column("interval_start").is_(exp.null()))
-                adapter.delete_from(table, exp.and_(where, exp.or_(*matches)))
+            if len(known) < len(starts):
+                matches.append(exp.column("interval_start").is_(exp.null()))
+            conditions.append(exp.and_(where, exp.or_(*matches)))
+        with adapter.transaction():
+            # One DELETE per _DELETE_CHUNK series, not one per series: a run of hundreds of
+            # models would otherwise send hundreds of statements.
+            for start in range(0, len(conditions), _DELETE_CHUNK):
+                adapter.delete_from(table, exp.or_(*conditions[start : start + _DELETE_CHUNK]))
             self._insert(adapter, "metrics", rows)
 
     def _new_anomalies(
@@ -498,18 +598,29 @@ class Writer:
         for capture in invocation.schemas:
             recorded.get(capture.model_name, {}).pop(capture.snapshot_id, None)
         column_rows, change_rows = monitors.schema_rows(invocation, recorded)
+        captures = invocation.schemas
         with adapter.transaction():
-            for capture in invocation.schemas:
-                model = exp.column("model_name").eq(exp.Literal.string(capture.model_name))
-                snapshot = exp.Literal.string(capture.snapshot_id)
-                adapter.delete_from(
-                    self._table("schema_columns"),
-                    exp.and_(model, exp.column("snapshot_id").eq(snapshot)),
-                )
-                adapter.delete_from(
-                    self._table("schema_changes"),
-                    exp.and_(model, exp.column("to_snapshot_id").eq(snapshot)),
-                )
+            # One DELETE per table and _DELETE_CHUNK captures, not two per captured model.
+            for start in range(0, len(captures), _DELETE_CHUNK):
+                chunk = captures[start : start + _DELETE_CHUNK]
+                for table, column in (
+                    ("schema_columns", "snapshot_id"),
+                    ("schema_changes", "to_snapshot_id"),
+                ):
+                    adapter.delete_from(
+                        self._table(table),
+                        exp.or_(
+                            *(
+                                exp.and_(
+                                    exp.column("model_name").eq(
+                                        exp.Literal.string(capture.model_name)
+                                    ),
+                                    exp.column(column).eq(exp.Literal.string(capture.snapshot_id)),
+                                )
+                                for capture in chunk
+                            )
+                        ),
+                    )
             self._insert(adapter, "schema_columns", column_rows)
             self._insert(adapter, "schema_changes", change_rows)
         self._record_news(
@@ -523,18 +634,14 @@ class Writer:
 
     def _insert(self, adapter: LogTables, name: str, rows: t.List[t.Dict[str, t.Any]]) -> None:
         columns = TABLES[name]
+        literals = [_Literals(kind) for kind in columns.values()]
         for start in range(0, len(rows), _INSERT_CHUNK):
             chunk = rows[start : start + _INSERT_CHUNK]
-            values = exp.values(
-                [
-                    tuple(_literal(row.get(column), kind) for column, kind in columns.items())
-                    for row in chunk
-                ],
-                alias="_rows",
-                columns=list(columns),
-            )
-            query = exp.select(*(exp.column(c) for c in columns)).from_(values)
-            adapter.insert_append(self._table(name), query, columns)
+            values = [
+                tuple(make(row.get(column)) for make, column in zip(literals, columns))
+                for row in chunk
+            ]
+            adapter.insert_values(self._table(name), values, columns)
 
     def _rows(self, invocation: "Invocation") -> t.Dict[str, t.List[t.Dict[str, t.Any]]]:
         return {

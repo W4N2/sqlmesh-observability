@@ -469,3 +469,178 @@ def test_upgrade_from_schema_version_1(project: Path, probe: Probe) -> None:
     assert _rows(context, "schema_version", "version") == [(SCHEMA_VERSION,)]
     assert len(_rows(context, "metrics", "*")) == 2
     context.close()
+
+
+# --- Round trips --------------------------------------------------------------------------------
+
+
+def _record_model_queries(monkeypatch: pytest.MonkeyPatch) -> t.List[str]:
+    """Queries the writer thread sends to model tables (SQLMesh's ``sqlmesh__`` schemas)."""
+    import threading
+
+    from sqlmesh.core.engine_adapter.base import EngineAdapter
+
+    sent: t.List[str] = []
+    original = EngineAdapter._execute
+
+    def execute(self: t.Any, sql: str, *args: t.Any, **kwargs: t.Any) -> t.Any:
+        ours = "observability" in threading.current_thread().name
+        select = sql.lstrip().upper().startswith("SELECT")
+        if ours and select and "sqlmesh__" in sql and "observability." not in sql:
+            sent.append(sql)
+        return original(self, sql, *args, **kwargs)
+
+    monkeypatch.setattr(EngineAdapter, "_execute", execute)
+    return sent
+
+
+FRESH_ROW = (
+    "SELECT CAST(@start_ds AS DATE) AS ds, 1 AS id, CAST(@start_ds AS TIMESTAMP) AS updated_at"
+)
+
+
+@pytest.mark.usefixtures("collector")
+def test_metric_queries_are_batched_across_models(
+    project: Path, probe: Probe, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlmesh.core.context import Context
+
+    sent = _record_model_queries(monkeypatch)
+    _install_on_load(probe, monitors={"volume": True, "freshness": {"column": "updated_at"}})
+    for n in range(6):
+        _model(project, FRESH_ROW, name=f"obs.events_{n}", filename=f"events_{n}.sql")
+    context = Context(paths=str(project))
+    _plan(context)  # 6 models x 2 daily intervals
+
+    assert len(sent) == 2, "one query for every row count, one for every freshness lag"
+    rows = _rows(context, "metrics", "metric_name, COUNT(*), MIN(metric_value)", "1=1 GROUP BY 1")
+    # Plus the fixture's own obs.events, which has no updated_at: 2 more row counts.
+    assert rows == [("freshness_lag_seconds", 12, 86400.0), ("row_count", 14, 1.0)]
+    context.close()
+
+
+@pytest.mark.usefixtures("collector")
+def test_a_failing_batch_falls_back_to_one_query_per_model(
+    project: Path, probe: Probe, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlmesh.core.context import Context
+
+    from sqlmesh_observability import monitors
+
+    def broken(*args: t.Any, **kwargs: t.Any) -> t.Any:
+        raise RuntimeError("batch failed")
+
+    monkeypatch.setattr(monitors, "_fetch_batch", broken)
+    _install_on_load(probe, monitors={"volume": True, "freshness": {"column": "updated_at"}})
+    for n in range(3):
+        _model(project, FRESH_ROW, name=f"obs.events_{n}", filename=f"events_{n}.sql")
+    context = Context(paths=str(project))
+    _plan(context)
+    rows = _rows(
+        context,
+        "metrics",
+        "metric_name, COUNT(*), MIN(metric_value)",
+        "error_message IS NULL GROUP BY 1",
+    )
+    assert rows == [("freshness_lag_seconds", 6, 86400.0), ("row_count", 8, 1.0)]
+    context.close()
+
+
+def test_writer_waits_without_a_timeout_on_a_shared_duckdb_connection() -> None:
+    from sqlmesh.core.config import (
+        Config,
+        DuckDBConnectionConfig,
+        GatewayConfig,
+        PostgresConnectionConfig,
+    )
+
+    from sqlmesh_observability.writer import Writer
+
+    duck = Config(gateways={"local": GatewayConfig(connection=DuckDBConnectionConfig())})
+    assert Writer(duck, "local", flush_timeout=60).wait_timeout() is None
+
+    postgres = PostgresConnectionConfig(host="h", user="u", password="p", port=5432, database="d")
+    pg = Config(gateways={"pg": GatewayConfig(connection=postgres)}, default_gateway="pg")
+    assert Writer(pg, "pg", flush_timeout=60).wait_timeout() == 60
+
+    mixed = Config(
+        gateways={
+            "pg": GatewayConfig(connection=postgres),
+            "local": GatewayConfig(connection=DuckDBConnectionConfig()),
+        },
+        default_gateway="local",
+    )
+    assert Writer(mixed, "pg", flush_timeout=60).wait_timeout() is None, (
+        "the monitors query the default gateway's DuckDB connection"
+    )
+
+
+def _record_writer_sql(monkeypatch: pytest.MonkeyPatch) -> t.List[str]:
+    import threading
+
+    from sqlmesh.core.engine_adapter.base import EngineAdapter
+
+    sent: t.List[str] = []
+    original = EngineAdapter._execute
+
+    def execute(self: t.Any, sql: str, *args: t.Any, **kwargs: t.Any) -> t.Any:
+        if "observability" in threading.current_thread().name:
+            sent.append(sql.lstrip().upper())
+        return original(self, sql, *args, **kwargs)
+
+    monkeypatch.setattr(EngineAdapter, "_execute", execute)
+    return sent
+
+
+@pytest.mark.usefixtures("collector")
+def test_time_column_types_are_described_once_per_table(
+    project: Path, probe: Probe, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A model over an undeclared source has no declared column types. The writer describes its
+    table once and keeps the time column's type for later runs."""
+    from sqlmesh.core.context import Context
+
+    _install_on_load(probe, monitors={"volume": True})
+    context = Context(paths=str(project))
+    context.engine_adapter.execute("CREATE SCHEMA IF NOT EXISTS raw")
+    context.engine_adapter.execute(
+        "CREATE TABLE raw.src AS SELECT DATE '2024-01-01' + CAST(i AS INT) AS ds, i AS id "
+        "FROM range(10) t(i)"
+    )
+    for n in range(3):
+        _model(
+            project,
+            "SELECT ds, id FROM raw.src WHERE ds BETWEEN @start_ds AND @end_ds",
+            name=f"obs.src_{n}",
+            filename=f"src_{n}.sql",
+        )
+    context.load()
+    sent = _record_writer_sql(monkeypatch)
+    _plan(context)
+    described = [sql for sql in sent if sql.startswith("DESCRIBE") and "SRC_" in sql]
+    assert len(described) == 3, "once per table on first sight"
+
+    sent.clear()
+    context.run(execution_time="2024-01-04")
+    assert not [sql for sql in sent if sql.startswith("DESCRIBE") and "SRC_" in sql]
+    rows = _rows(context, "metrics", "model_name, metric_value", "model_name LIKE '%src_%'")
+    assert len(rows) == 9 and all(value == 1.0 for _, value in rows)
+    context.close()
+
+
+@pytest.mark.usefixtures("collector")
+def test_schema_rows_are_replaced_in_few_statements(
+    project: Path, probe: Probe, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlmesh.core.context import Context
+
+    _install_on_load(probe, monitors={"schema": True})
+    for n in range(8):
+        _model(project, ONE_ROW, name=f"obs.events_{n}", filename=f"events_{n}.sql")
+    sent = _record_writer_sql(monkeypatch)
+    context = Context(paths=str(project))
+    _plan(context)
+    deletes = [sql for sql in sent if sql.startswith("DELETE") and "SCHEMA_C" in sql]
+    assert len(deletes) == 2, "one for schema_columns, one for schema_changes"
+    assert len(_rows(context, "schema_columns", "DISTINCT model_name")) == 9
+    context.close()
