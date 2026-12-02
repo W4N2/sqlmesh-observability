@@ -310,7 +310,7 @@ def test_audits_render_in_other_project_dialects(tmp_path: Path, dialect: str) -
             "volume_anomaly(time_column := ds, source := obs.daily, "
             "spike_failure_percent_threshold := 50, drop_failure_percent_threshold := 20), "
             "column_anomaly(column := id, metric := null_rate, time_column := ds, "
-            "source := obs.daily), " + FRESHNESS,
+            "source := obs.daily), " + FRESHNESS + ", " + RELATIONSHIPS,
         ).replace("__EXTRA__", "")
     )
     copy_audits(root)
@@ -329,7 +329,12 @@ def test_audits_render_in_other_project_dialects(tmp_path: Path, dialect: str) -
         )
         for audit, args in model.audits_with_args
     }
-    assert set(rendered) == {"volume_anomaly", "column_anomaly", "freshness_anomaly"}
+    assert set(rendered) == {
+        "volume_anomaly",
+        "column_anomaly",
+        "freshness_anomaly",
+        "relationships",
+    }
     for query in rendered.values():
         sql = query.sql(dialect=dialect, unsupported_level=sqlglot.ErrorLevel.RAISE)
         sqlglot.parse_one(sql, read=dialect)
@@ -390,7 +395,12 @@ def test_init_audits_copies_and_protects_edits(tmp_path: Path) -> None:
 
     shipped = resources.files("sqlmesh_observability.audits")
     names = sorted(p.name for p in shipped.iterdir() if p.name.endswith(".sql"))
-    assert names == ["column_anomaly.sql", "freshness_anomaly.sql", "volume_anomaly.sql"]
+    assert names == [
+        "column_anomaly.sql",
+        "freshness_anomaly.sql",
+        "relationships.sql",
+        "volume_anomaly.sql",
+    ]
 
     assert main(["init-audits", "--path", str(tmp_path)]) == 0
     for name in names:
@@ -405,3 +415,80 @@ def test_init_audits_copies_and_protects_edits(tmp_path: Path) -> None:
 
     assert main(["init-audits", "--path", str(tmp_path), "--force"]) == 0
     assert edited.read_text() == (shipped / "volume_anomaly.sql").read_text()
+
+
+# --- relationships ------------------------------------------------------------------------------
+
+RELATIONSHIPS = "relationships(column := id, to := raw.users, field := user_id)"
+
+
+def _with_users(tmp_path: Path, audits: str, user_ids: t.Iterable[int]) -> AuditProject:
+    project = _project(tmp_path, audits)
+    project.context.engine_adapter.execute("CREATE TABLE raw.users (user_id INT)")
+    for user_id in user_ids:
+        project.context.engine_adapter.execute(f"INSERT INTO raw.users VALUES ({user_id})")
+    return project
+
+
+def test_relationships_passes_when_every_key_exists(tmp_path: Path) -> None:
+    project = _with_users(tmp_path, RELATIONSHIPS, range(10))
+    project.add_days(1, 3, rows=10)
+    project.plan(execution_time="2024-01-04")
+    assert FAILURES == []
+
+
+def test_relationships_returns_the_orphan_rows_of_the_interval(tmp_path: Path) -> None:
+    from sqlmesh.utils.errors import PlanError
+
+    project = _with_users(tmp_path, RELATIONSHIPS, range(5))
+    project.add_days(1, 1, rows=5)
+    project.plan(execution_time="2024-01-02")
+    assert FAILURES == []
+
+    project.add_days(2, 2, rows=8)  # ids 5, 6, 7 have no user
+    with pytest.raises(PlanError):  # blocking by default, like dbt's relationships test
+        project.plan(execution_time="2024-01-03")
+    ((name, count, query),) = FAILURES
+    assert name == "relationships" and count == 3
+    rows = project.rows(query)
+    assert sorted(row[1] for row in rows) == [5, 6, 7]
+    assert {str(row[0])[:10] for row in rows} == {"2024-01-02"}, "only the processed interval"
+
+
+def test_relationships_ignores_null_keys_and_can_be_non_blocking(tmp_path: Path) -> None:
+    audit = "relationships(column := id, to := raw.users, field := user_id, blocking := false)"
+    project = _with_users(tmp_path, audit, [0])
+    project.context.engine_adapter.execute(
+        "INSERT INTO raw.events VALUES (DATE '2024-01-01', NULL), (DATE '2024-01-01', 0)"
+    )
+    project.plan(execution_time="2024-01-02")
+    assert FAILURES == []
+
+    project.add_days(2, 2, rows=2)  # id 1 has no user
+    project.run(execution_time="2024-01-03")  # non-blocking: the run goes on
+    assert [(name, count) for name, count, _ in FAILURES] == [("relationships", 1)]
+
+
+def test_relationships_transpiles(tmp_path: Path) -> None:
+    project = _with_users(
+        tmp_path,
+        "relationships(column := id, to := raw.users, field := user_id, blocking := false)",
+        [0],
+    )
+    project.add_days(1, 1, rows=3)
+    project.plan(execution_time="2024-01-02")
+    _assert_round_trip(project, FAILURES[0][2])
+
+
+def test_relationships_conditions_filter_both_sides(tmp_path: Path) -> None:
+    project = _with_users(
+        tmp_path,
+        "relationships(column := id, to := raw.users, field := user_id, "
+        "blocking := false, condition := id < 3, to_condition := user_id <> 1)",
+        [0, 1, 2],
+    )
+    project.add_days(1, 1, rows=5)  # ids 3, 4 are skipped by condition; user 1 is excluded
+    project.plan(execution_time="2024-01-02")
+    ((name, count, query),) = FAILURES
+    assert name == "relationships" and count == 1
+    assert [row[1] for row in project.rows(query)] == [1]

@@ -28,6 +28,9 @@ schema monitors, and a report that stays usable at 1,500 models. It is a package
   `observability` schema in your warehouse, keyed by model version.
 - **Gates on anomalies.** `volume_anomaly`, `freshness_anomaly`, and `column_anomaly` are SQLMesh
   audits that learn from your data's history and can stop a plan before it reaches prod.
+- **Fills SQLMesh's audit gaps.** A `relationships` audit for referential integrity, and a
+  [map from every dbt, dbt_utils, dbt_expectations, and Elementary test](https://w4n2.github.io/sqlmesh-observability/dbt-tests/)
+  to the SQLMesh audit that does the same job.
 - **Watches passively.** Row counts, freshness lag, column null rates and means, and schema
   changes are recorded on every run and scored for anomalies when you read them.
 - **Reports.** `sqlmesh-observe status` shows health and open issues in the terminal;
@@ -116,11 +119,12 @@ reads it only through SQLMesh's state reader and never writes to it.
 | [Getting started](https://w4n2.github.io/sqlmesh-observability/getting-started/) | Requirements, installation, first report |
 | [How it works](https://w4n2.github.io/sqlmesh-observability/how-it-works/) | What `install()` hooks into, and what it never touches |
 | [Configuration](https://w4n2.github.io/sqlmesh-observability/configuration/) | Every `install()` argument |
-| [Anomaly audits](https://w4n2.github.io/sqlmesh-observability/audits/) | `volume_anomaly`, `freshness_anomaly`, `column_anomaly` |
+| [Audits](https://w4n2.github.io/sqlmesh-observability/audits/) | `volume_anomaly`, `freshness_anomaly`, `column_anomaly`, `relationships` |
+| [Coming from dbt](https://w4n2.github.io/sqlmesh-observability/dbt-tests/) | Each dbt, dbt_utils, dbt_expectations, and Elementary test, and its SQLMesh audit |
 | [Passive monitors](https://w4n2.github.io/sqlmesh-observability/monitors/) | Volume, freshness, schema, and column metrics, and how they are scored |
 | [Report and app](https://w4n2.github.io/sqlmesh-observability/report/) | The views, lineage, and deploying `serve` |
 | [Alerts](https://w4n2.github.io/sqlmesh-observability/alerts/) | `monitor`, notification targets, and grouping |
-| [CLI reference](https://w4n2.github.io/sqlmesh-observability/cli/) | `init-audits`, `report`, `serve`, `monitor` |
+| [CLI reference](https://w4n2.github.io/sqlmesh-observability/cli/) | `status`, `report`, `serve`, `monitor`, `init-audits` |
 | [Warehouses](https://w4n2.github.io/sqlmesh-observability/warehouses/) | Supported warehouses, grants, login, and table name case |
 | [Warehouse tables](https://w4n2.github.io/sqlmesh-observability/warehouse-tables/) | The tables the package writes |
 | [Known limitations](https://w4n2.github.io/sqlmesh-observability/limitations/) | What isn't covered yet |

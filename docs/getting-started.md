@@ -76,7 +76,8 @@ history. See [Report and app](report.md).
 
 ## Next steps
 
-- Gate deploys on anomalies with the package audits: [Anomaly audits](audits.md).
+- Gate deploys on anomalies and missing keys with the package audits: [Audits](audits.md).
+- Coming from dbt? [Coming from dbt](dbt-tests.md) maps each dbt test to its SQLMesh audit.
 - Record row counts, freshness, schema changes, and column metrics on every run:
   [Passive monitors](monitors.md).
 - Send one grouped message per owner when prod breaks: [Alerts](alerts.md).

@@ -39,7 +39,8 @@ nav:
   - How it works: how-it-works.md
   - Getting started: getting-started.md
   - Guides:
-      - Anomaly audits: audits.md
+      - Audits: audits.md
+      - Coming from dbt: dbt-tests.md
       - Passive monitors: monitors.md
       - Report and app: report.md
       - Alerts: alerts.md

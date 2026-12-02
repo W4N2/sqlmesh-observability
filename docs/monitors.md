@@ -2,7 +2,7 @@
 
 Passive monitors record a metric for every interval a plan or run builds. They never block a
 deploy: anomalies are scored when you read the report or run `monitor`, not when SQLMesh runs. To
-stop a deploy on an anomaly, use the [anomaly audits](audits.md).
+stop a deploy on an anomaly, use the [audits](audits.md).
 
 They are off unless you pass `monitors` to `install()`:
 

@@ -1,11 +1,15 @@
-# Anomaly audits
+# Audits
 
-The package ships three SQLMesh audits that work like Elementary's `volume_anomalies`,
-`freshness_anomalies`, and `column_anomalies` tests. They are ordinary SQLMesh audits, so they
-run on every plan and run, and with `blocking := true` they stop a plan before promotion.
+The package ships four SQLMesh audits. Three work like Elementary's `volume_anomalies`,
+`freshness_anomalies`, and `column_anomalies` tests, and [`relationships`](#relationships) works
+like dbt's `relationships` test, which SQLMesh has no built-in for. They are ordinary SQLMesh
+audits, so they run on every plan and run, and a blocking one stops a plan before promotion.
 
-Each audit computes its history from the model's own table when it runs. It needs no stored
-metrics and works the first time it runs, as long as the table already has enough history.
+SQLMesh's own built-in audits cover most other dbt tests. [Coming from dbt](dbt-tests.md) maps
+each one to its SQLMesh name.
+
+Each anomaly audit computes its history from the model's own table when it runs. It needs no
+stored metrics and works the first time it runs, as long as the table already has enough history.
 
 ## Adding them to a project
 
@@ -14,7 +18,7 @@ sqlmesh-observe init-audits
 ```
 
 This writes `audits/volume_anomaly.sql`, `audits/freshness_anomaly.sql`,
-`audits/column_anomaly.sql`, and `macros/observability_audits.py`. Then attach the audits per
+`audits/column_anomaly.sql`, `audits/relationships.sql`, and `macros/observability_audits.py`. Then attach the audits per
 model:
 
 ```sql
@@ -33,7 +37,8 @@ MODEL (
 `source` must name the audited model itself. A named model resolves to the same version's
 table with its full history, while `@this_model` would only see the interval being processed.
 
-All three are non-blocking by default. Add `blocking := true` to make a failure stop the plan.
+The three anomaly audits are non-blocking by default. Add `blocking := true` to make a failure
+stop the plan.
 
 ## `volume_anomaly`
 
@@ -77,6 +82,31 @@ a `mean` day where every value is null. Missing data is `volume_anomaly`'s job. 
 `metric` is an audit error, and SQLMesh fails the plan on any audit error, even for a
 non-blocking audit.
 
+## `relationships`
+
+Fails when a non-null key in this model has no match in another table, the same check as dbt's
+`relationships` test. It returns the orphan rows, so `sample_rows` in `install()` keeps a few of
+them for the report.
+
+```sql
+audits (
+  relationships(column := customer_id, to := analytics.customers, field := id)
+)
+```
+
+| Argument | Default | Meaning |
+| --- | --- | --- |
+| `column` | required | The key column in this model. |
+| `to` | required | The table or model the key must exist in. |
+| `field` | required | The matching column in `to`. |
+| `condition` | `TRUE` | Only check this model's rows where this is true, e.g. `condition := status <> 'test'`. |
+| `to_condition` | `TRUE` | Only accept keys from rows of `to` where this is true, e.g. `to_condition := is_active`. |
+
+It is blocking by default, like the dbt test. Add `blocking := false` to only warn. Rows whose key
+is NULL pass; add `not_null(columns := (customer_id))` to require a key. On an incremental model
+only the processed interval is checked, but `to` is read in full on every run, so point it at a
+table whose size you are happy to scan that often.
+
 ## Things to know
 
 - **Flat history.** If every history day has the same value, the standard deviation is 0 and any
@@ -91,4 +121,4 @@ non-blocking audit.
 - **Dev previews.** On dev preview tables built without cloning, SQLMesh makes all audits
   non-blocking, because the table holds only part of the data.
 - **Portability.** The audits are written so SQLMesh can transpile them for DuckDB, Snowflake,
-  and BigQuery.
+  and BigQuery, and run in the live tests on Postgres, MotherDuck, Snowflake, and BigQuery.

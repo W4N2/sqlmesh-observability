@@ -91,7 +91,8 @@ MODEL (
   cron '@daily',
   audits (
     not_null(columns := (id)),
-    volume_anomaly(time_column := ds, source := __OBS__.events)
+    volume_anomaly(time_column := ds, source := __OBS__.events),
+    relationships(column := id, to := __RAW__.src, field := id)
   )
 );
 
@@ -176,7 +177,10 @@ def run(tmp_path: Path, engine: Engine) -> None:
 
         assert events.owner == "data-eng" and broken.owner == "payments"
         assert {name.lower() for name, _ in events.columns} >= {"ds", "id", "status"}
-        assert {a.audit_name for a in events.audits if a.status == "pass"} >= {"not_null"}
+        assert {a.audit_name for a in events.audits if a.status == "pass"} >= {
+            "not_null",
+            "relationships",
+        }
         volume = [a for a in events.audits if a.audit_name == "volume_anomaly"]
         assert [(a.interval_start or "")[:10] for a in volume if a.status == "fail"] == [
             "2024-01-15"
