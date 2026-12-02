@@ -11,7 +11,7 @@ warehouse, and SQLMesh state is only read, through SQLMesh's state reader.
 | Postgres | ✅ | Every push, in CI, against a Postgres server |
 | Snowflake | ✅ | By hand, on a real account (`tests/test_snowflake.py`) |
 | BigQuery | ✅ | By hand, on a real project (`tests/test_bigquery.py`) |
-| MotherDuck | ⬜ | Same engine as DuckDB; not run against the service |
+| MotherDuck | ✅ | By hand, on a real account (`tests/test_motherduck.py`) |
 | GCP Postgres | ⬜ | Postgres through Cloud SQL's connector |
 | Databricks | ⬜ | |
 | Redshift | ⬜ | |
@@ -55,7 +55,7 @@ schema name the role can't create.
 ## Table and column names
 
 Log tables and columns are created in the warehouse's own case for unquoted names: upper case on
-Snowflake, lower case on DuckDB, Postgres, and BigQuery. Query them without quotes, as you would any other table:
+Snowflake, lower case on DuckDB, MotherDuck, Postgres, and BigQuery. Query them without quotes, as you would any other table:
 
 ```sql
 SELECT model_name, audit_name, interval_start, violation_count
@@ -70,6 +70,13 @@ On Snowflake this reads `OBSERVABILITY.AUDIT_RESULTS`. A quoted `schema` argumen
 ## DuckDB
 
 Nothing to set up. The log goes to the gateway's database file, next to the models.
+
+## MotherDuck
+
+Nothing to set up beyond the connection. SQLMesh attaches only the database named in the
+gateway's `database`, so the log schema is created in that database, next to the models. The
+token needs write access to it. Keep the token out of `config.py`, for example
+`token=os.environ["MOTHERDUCK_TOKEN"]`.
 
 ## Postgres
 

@@ -105,4 +105,5 @@ markers = [
     "snowflake: runs against a real Snowflake account (needs SNOWFLAKE_* variables)",
     "postgres: runs against a real Postgres server (needs POSTGRES_HOST)",
     "bigquery: runs against a real BigQuery project (needs BIGQUERY_PROJECT)",
+    "motherduck: runs against MotherDuck (needs MOTHERDUCK_TOKEN, MOTHERDUCK_DATABASE)",
 ]

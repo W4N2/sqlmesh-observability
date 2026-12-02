@@ -98,10 +98,11 @@ through all of it.
 | Postgres | ✅ | Every push, in CI |
 | Snowflake | ✅ | By hand, on a real account |
 | BigQuery | ✅ | By hand, on a real project |
+| MotherDuck | ✅ | By hand, on a real account |
 | ClickHouse | ⚠️ | Not yet; the log writer likely needs changes |
 
-Not tested yet: MotherDuck, GCP Postgres, Databricks, Redshift, Trino, Spark, Athena, MSSQL,
-Azure SQL, Fabric, MySQL, StarRocks, RisingWave, and Db2.
+Not tested yet: GCP Postgres, Databricks, Redshift, Trino, Spark, Athena, MSSQL, Azure SQL,
+Fabric, MySQL, StarRocks, RisingWave, and Db2.
 [Warehouses](https://w4n2.github.io/sqlmesh-observability/warehouses/) has the full list, and the
 grants and login setup for each. SQLMesh state can live anywhere SQLMesh supports; the package
 reads it only through SQLMesh's state reader and never writes to it.

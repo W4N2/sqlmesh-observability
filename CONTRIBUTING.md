@@ -67,6 +67,14 @@ refuses writes). Each query is capped at 1 GB billed, and a run bills about 1 GB
 BIGQUERY_PROJECT=my-project BIGQUERY_LOCATION=US pytest tests/test_bigquery.py -v
 ```
 
+**MotherDuck** runs by hand only, in a scratch database. Keep the token in a file rather than
+your shell history:
+
+```bash
+MOTHERDUCK_TOKEN=$(cat ~/.motherduck/token) MOTHERDUCK_DATABASE=sqlmesh_obs_test \
+    pytest tests/test_motherduck.py -v
+```
+
 **Snowflake** runs by hand only. Point it at a scratch database:
 
 ```bash

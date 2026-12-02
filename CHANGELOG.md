@@ -23,6 +23,7 @@ not in a SQLMesh release yet. The pre-releases below are tested against SQLMesh 
   server in CI on every push (`tests/test_postgres.py`), and on BigQuery by hand
   (`tests/test_bigquery.py`). The table-name checks run for Postgres and BigQuery as well as
   Snowflake.
+- MotherDuck is tested end to end by hand (`tests/test_motherduck.py`).
 - A [Warehouses](https://w4n2.github.io/sqlmesh-observability/warehouses/) docs page: what each
   part of the package needs from the warehouse, Snowflake grants and login, and table name case.
 
