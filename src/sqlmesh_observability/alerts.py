@@ -10,9 +10,8 @@ the only table the read side writes, moves only after every send returns.
 from __future__ import annotations
 
 import datetime
-import sys
 import typing as t
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from sqlglot import exp
@@ -49,13 +48,69 @@ class Alert:
     status: str  # "blocking failure", "non-blocking failure", "audit error", "anomaly"
     detail: str
     invocation_id: str
+    rows: t.Optional[int] = None  # failing rows, for audit failures
+
+
+@dataclass(frozen=True)
+class Issue:
+    """Every new interval of one signal on one model with one status, as one line."""
+
+    severity: int
+    model_name: str
+    signal: str
+    status: str
+    first: t.Optional[str]  # earliest interval day
+    last: t.Optional[str]  # latest interval day
+    intervals: int
+    rows: t.Optional[int]  # failing rows summed over the intervals
+    detail: str  # the latest interval's detail
+
+    @property
+    def when(self) -> str:
+        first, last = self.first or "-", self.last or "-"
+        if self.intervals == 1 or first == last:
+            return first
+        return f"{first} → {last} ({self.intervals} intervals)"
+
+    @property
+    def summary(self) -> str:
+        """Rows for audit failures; otherwise the latest detail, marked latest when collapsed."""
+        if self.rows is not None:
+            return _rows(self.rows)
+        if self.detail and self.intervals > 1:
+            return f"latest {self.detail}"
+        return self.detail
 
     def line(self) -> str:
-        day = (self.interval_start or "-")[:10]
         name = self.model_name.replace('"', "")
-        return f"- {name} · {self.signal} · {day} · {self.status}" + (
-            f" · {self.detail}" if self.detail else ""
+        parts = [name, self.signal, self.when, self.status]
+        return "- " + " · ".join(parts + ([self.summary] if self.summary else []))
+
+
+def issues(alerts: t.Iterable[Alert]) -> t.List[Issue]:
+    """Collapse alerts that differ only by interval, keeping the order of their first alert."""
+    collapsed: t.Dict[t.Tuple[str, str, str], t.List[Alert]] = {}
+    for alert in alerts:
+        collapsed.setdefault((alert.model_name, alert.signal, alert.status), []).append(alert)
+    found = []
+    for (model_name, signal, status), members in collapsed.items():
+        days = sorted(a.interval_start[:10] for a in members if a.interval_start)
+        latest = max(members, key=lambda a: (a.interval_start or "", a.invocation_id))
+        counts = [a.rows for a in members if a.rows is not None]
+        found.append(
+            Issue(
+                severity=members[0].severity,
+                model_name=model_name,
+                signal=signal,
+                status=status,
+                first=days[0] if days else None,
+                last=days[-1] if days else None,
+                intervals=len(members),
+                rows=sum(counts) if counts else None,
+                detail=latest.detail,
+            )
         )
+    return found
 
 
 @dataclass(frozen=True)
@@ -67,12 +122,22 @@ class Group:
     def failing(self) -> bool:
         return any(a.severity == _BLOCKING for a in self.alerts)
 
-    def message(self, environment: str) -> str:
-        count = len(self.alerts)
+    @property
+    def issues(self) -> t.List[Issue]:
+        return issues(self.alerts)
+
+    def headline(self, environment: str) -> str:
+        found = self.issues
         whom = f"for {self.owner}" if self.owner else "with no owner"
-        noun = "issue" if count == 1 else "issues"
-        head = f"sqlmesh-observe: {count} new {noun} in {environment} {whom}"
-        return "\n".join([head, *(a.line() for a in self.alerts)])
+        noun = "issue" if len(found) == 1 else "issues"
+        head = f"{len(found)} new {noun} in {environment} {whom}"
+        if len(self.alerts) != len(found):
+            head += f" ({len(self.alerts)} intervals)"
+        return head
+
+    def message(self, environment: str) -> str:
+        head = f"sqlmesh-observe: {self.headline(environment)}"
+        return "\n".join([head, *(issue.line() for issue in self.issues)])
 
 
 def _rows(count: t.Optional[int]) -> str:
@@ -92,6 +157,7 @@ def _audit_alert(record: "AuditRecord", owner: t.Optional[str]) -> Alert:
         status, severity, detail = "blocking failure", _BLOCKING, _rows(record.violation_count)
     else:
         status, severity, detail = "non-blocking failure", _WARNING, _rows(record.violation_count)
+    rows = None if record.status == "error" else record.violation_count
     return Alert(
         kind="audit",
         severity=severity,
@@ -102,6 +168,7 @@ def _audit_alert(record: "AuditRecord", owner: t.Optional[str]) -> Alert:
         status=status,
         detail=detail,
         invocation_id=record.invocation_id,
+        rows=rows,
     )
 
 
@@ -237,13 +304,52 @@ def write_watermark(adapter: LogTables, schema: str, environment: str, mark: Mar
         )
 
 
-def run_monitor(
+@dataclass
+class Delivery:
+    owner: t.Optional[str]
+    issues: int
+    error: t.Optional[str] = None  # None when sent
+
+
+@dataclass
+class MonitorOutcome:
+    """What ``monitor`` found and did, for the CLI to print."""
+
+    environment: str
+    gateway: str
+    schema: str
+    groups: t.List[Group]
+    target: t.Optional[str]  # the alert target's class name, or None to print
+    dry_run: bool = False
+    deliveries: t.List[Delivery] = field(default_factory=list)
+    watermark_moved: bool = False
+
+    @property
+    def failed(self) -> bool:
+        return any(d.error is not None for d in self.deliveries)
+
+    def exit_code(self, fail_on: str = "never") -> int:
+        if self.failed:
+            return 1
+        if fail_on == "any" and self.groups:
+            return 1
+        if fail_on == "blocking" and any(g.failing for g in self.groups):
+            return 1
+        return 0
+
+
+def monitor(
     path: t.Union[str, Path] = ".",
     gateway: t.Optional[str] = None,
     schema: t.Optional[str] = None,
     environment: str = "prod",
-) -> int:
-    """Send (or print) one message per owner for new issues; return the exit code."""
+    dry_run: bool = False,
+) -> MonitorOutcome:
+    """Find new issues and send one message per owner through the alert target.
+
+    Without a target nothing is sent: the caller prints the groups. The watermark moves after
+    every group is sent (or found, without a target), and never on a dry run.
+    """
     from sqlmesh.core.notification_target import NotificationStatus
 
     from sqlmesh_observability.reader import (
@@ -271,27 +377,32 @@ def run_monitor(
             and marks[a.invocation_id][0] == environment
             and (watermark is None or marks[a.invocation_id][1] > watermark)
         ]
-        if not new:
-            print(f"sqlmesh-observe: no new issues in {environment}")
-            return 0
+        outcome = MonitorOutcome(
+            environment=environment,
+            gateway=resolved_gateway,
+            schema=resolved_schema,
+            groups=group(new),
+            target=None if target is None else type(target).__name__,
+            dry_run=dry_run,
+        )
+        if not new or dry_run:
+            return outcome
 
-        for item in group(new):
-            message = item.message(environment)
+        for item in outcome.groups:
             if target is None:
-                print(message + "\n")
-                continue
+                break
             status = NotificationStatus.FAILURE if item.failing else NotificationStatus.WARNING
             try:
                 target.send(
-                    status, message, owner=item.owner, alerts=[asdict(a) for a in item.alerts]
+                    status,
+                    item.message(environment),
+                    owner=item.owner,
+                    alerts=[asdict(a) for a in item.alerts],
                 )
             except Exception as error:
-                print(
-                    f"sqlmesh-observe: sending the alert for {item.owner or 'models with no owner'}"
-                    f" failed, so the watermark was not moved: {error}",
-                    file=sys.stderr,
-                )
-                return 1
+                outcome.deliveries.append(Delivery(item.owner, len(item.issues), str(error)))
+                return outcome
+            outcome.deliveries.append(Delivery(item.owner, len(item.issues)))
 
         write_watermark(
             adapter,
@@ -299,6 +410,21 @@ def run_monitor(
             environment,
             max(marks[a.invocation_id][1] for a in new),
         )
-        return 0
+        outcome.watermark_moved = True
+        return outcome
     finally:
         adapter.close()
+
+
+def run_monitor(
+    path: t.Union[str, Path] = ".",
+    gateway: t.Optional[str] = None,
+    schema: t.Optional[str] = None,
+    environment: str = "prod",
+) -> int:
+    """Send (or print) one message per owner for new issues; return the exit code."""
+    from sqlmesh_observability import terminal
+
+    outcome = monitor(path, gateway, schema, environment)
+    terminal.show_monitor(outcome)
+    return outcome.exit_code()

@@ -64,11 +64,12 @@ are created on first use. See [Warehouse tables](warehouse-tables.md), and
 ## 4. Look at the results
 
 ```bash
+sqlmesh-observe status                    # health and open issues in the terminal
 sqlmesh-observe report -o report.html     # one offline HTML file
 sqlmesh-observe serve                     # the same report as a live web app
 ```
 
-Both show what is in `prod` by default: failing audits, anomalies, interval health, and run
+All three show what is in `prod` by default: failing audits, anomalies, interval health, and run
 history. See [Report and app](report.md).
 
 ![The incidents view: blocking and non-blocking audit failures in prod](images/incidents.png)

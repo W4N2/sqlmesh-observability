@@ -237,7 +237,8 @@ def test_monitor_sends_blocking_failures_as_failure(project: Path, probe: Probe)
     assert _monitor(project) == 0
     ((status, msg, _),) = SENT
     assert status == NotificationStatus.FAILURE
-    assert "blocking failure" in msg and "5 rows" in msg
+    assert "blocking failure" in msg
+    assert "2024-01-01 → 2024-01-02 (2 intervals)" in msg and "10 rows" in msg
 
 
 @pytest.mark.usefixtures("collector")
@@ -282,3 +283,53 @@ def test_install_records_alert_target_without_adding_it() -> None:
         assert target not in config.notification_targets
     finally:
         _reset_for_tests()
+
+
+def _alert(day: str, **fields: t.Any) -> t.Any:
+    from sqlmesh_observability.alerts import Alert
+
+    values: t.Dict[str, t.Any] = {
+        "kind": "audit",
+        "severity": 0,
+        "model_name": '"db"."shop"."payments"',
+        "owner": "payments",
+        "signal": "not_null(columns := (amount))",
+        "interval_start": f"{day} 00:00:00",
+        "status": "blocking failure",
+        "detail": "1 row",
+        "rows": 1,
+        "invocation_id": "i1",
+    }
+    values.update(fields)
+    return Alert(**values)
+
+
+def test_message_collapses_repeats_of_one_audit_into_a_range() -> None:
+    from sqlmesh_observability.alerts import group
+
+    alerts = [_alert(f"2024-01-{day:02d}") for day in range(15, 0, -1)]
+    alerts.append(_alert("2024-01-03", signal="unique(columns := (id))", rows=4, detail="4 rows"))
+    (only,) = group(alerts)
+    lines = only.message("prod").splitlines()
+    assert lines == [
+        "sqlmesh-observe: 2 new issues in prod for payments (16 intervals)",
+        "- db.shop.payments · not_null(columns := (amount)) · 2024-01-01 → 2024-01-15 "
+        "(15 intervals) · blocking failure · 15 rows",
+        "- db.shop.payments · unique(columns := (id)) · 2024-01-03 · blocking failure · 4 rows",
+    ]
+    assert len(only.alerts) == 16, "targets still receive one alert per interval"
+
+
+def test_message_keeps_the_latest_detail_for_anomalies() -> None:
+    from sqlmesh_observability.alerts import group
+
+    anomaly = {"kind": "anomaly", "severity": 2, "status": "anomaly", "rows": None}
+    alerts = [
+        _alert("2024-01-14", signal="row_count anomaly", detail="400 (expected 10)", **anomaly),
+        _alert("2024-01-15", signal="row_count anomaly", detail="500 (expected 10)", **anomaly),
+    ]
+    (only,) = group(alerts)
+    assert only.message("prod").splitlines()[1] == (
+        "- db.shop.payments · row_count anomaly · 2024-01-14 → 2024-01-15 (2 intervals) "
+        "· anomaly · latest 500 (expected 10)"
+    )

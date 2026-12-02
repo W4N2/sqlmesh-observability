@@ -30,8 +30,9 @@ schema monitors, and a report that stays usable at 1,500 models. It is a package
   audits that learn from your data's history and can stop a plan before it reaches prod.
 - **Watches passively.** Row counts, freshness lag, column null rates and means, and schema
   changes are recorded on every run and scored for anomalies when you read them.
-- **Reports.** `sqlmesh-observe report` writes one offline HTML file; `sqlmesh-observe serve`
-  serves the same page as a read-only web app.
+- **Reports.** `sqlmesh-observe status` shows health and open issues in the terminal;
+  `sqlmesh-observe report` writes one offline HTML file, and `sqlmesh-observe serve` serves the
+  same page as a read-only web app.
 - **Alerts.** `sqlmesh-observe monitor` sends one grouped message per model owner for new prod
   failures and anomalies, through a SQLMesh notification target.
 
@@ -71,7 +72,8 @@ Then use SQLMesh as usual, and open the report:
 
 ```bash
 sqlmesh plan                              # the log is written as it runs
-sqlmesh-observe report -o report.html
+sqlmesh-observe status                    # health and open issues in the terminal
+sqlmesh-observe report -o report.html --open
 ```
 
 To block a plan on an anomaly, copy the audits into your project (`sqlmesh-observe init-audits`)

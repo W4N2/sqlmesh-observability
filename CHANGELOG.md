@@ -10,15 +10,24 @@ not in a SQLMesh release yet. The pre-releases below are tested against SQLMesh 
 
 ## [Unreleased]
 
-### Fixed
+### Changed
 
-- **BigQuery:** `volume_anomaly` and `column_anomaly` failed with "Operands of / cannot be
-  literal NULL" when `spike_failure_percent_threshold` or `drop_failure_percent_threshold` was
-  unset (the default). If you copied the audits with `init-audits`, run
-  `sqlmesh-observe init-audits --force` to update them.
+- **CLI output** follows SQLMesh's console: colour and symbols in a terminal, plain text in CI,
+  and errors that say what to do next. `report` prints a health summary and the file's size;
+  `init-audits` lists each file as written, unchanged, or differs; `serve` prints its address.
+- **`monitor` messages collapse repeats.** One audit or metric failing on several intervals is one
+  line with the date range and the summed failing rows, instead of one line per interval. Targets
+  still receive one `alerts` entry per interval, now with a `rows` field.
 
 ### Added
 
+- `sqlmesh-observe status`: model health and open issues in the terminal, or one model's audits,
+  monitors (with a trend line), schema changes, and runs. `--fail-on` sets the exit code for CI;
+  `--json` prints JSON.
+- `monitor --dry-run`, `monitor --fail-on`, and `monitor --json`; `report --open`.
+- After a plan or run, a short summary when the passive monitors find an anomaly or a schema
+  change in it. Clean runs print nothing extra. `install(..., console_summary=False)` turns it
+  off.
 - Postgres and BigQuery are tested end to end: the live warehouse scenario runs on a Postgres
   server in CI on every push (`tests/test_postgres.py`), and on BigQuery by hand
   (`tests/test_bigquery.py`). The table-name checks run for Postgres and BigQuery as well as
@@ -26,6 +35,13 @@ not in a SQLMesh release yet. The pre-releases below are tested against SQLMesh 
 - MotherDuck is tested end to end by hand (`tests/test_motherduck.py`).
 - A [Warehouses](https://w4n2.github.io/sqlmesh-observability/warehouses/) docs page: what each
   part of the package needs from the warehouse, Snowflake grants and login, and table name case.
+
+### Fixed
+
+- **BigQuery:** `volume_anomaly` and `column_anomaly` failed with "Operands of / cannot be
+  literal NULL" when `spike_failure_percent_threshold` or `drop_failure_percent_threshold` was
+  unset (the default). If you copied the audits with `init-audits`, run
+  `sqlmesh-observe init-audits --force` to update them.
 
 ## [0.1.0a6] - 2026-12-01
 

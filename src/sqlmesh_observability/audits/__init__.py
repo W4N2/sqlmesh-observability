@@ -61,3 +61,18 @@ def copy_audits(project: t.Union[str, Path], force: bool = False) -> t.List[Path
             path.write_text(text, encoding="utf-8")
             written.append(path)
     return written
+
+
+def audit_file_states(project: t.Union[str, Path]) -> t.Dict[str, str]:
+    """Project-relative path to ``new``, ``unchanged``, or ``differs``, for each shipped file."""
+    root = Path(project)
+    states = {}
+    for relative, text in shipped_files().items():
+        path = root / relative
+        if not path.exists():
+            states[relative] = "new"
+        elif path.read_text(encoding="utf-8") == text:
+            states[relative] = "unchanged"
+        else:
+            states[relative] = "differs"
+    return states

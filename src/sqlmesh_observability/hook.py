@@ -45,6 +45,7 @@ def install(
     monitors: t.Optional[t.Dict[str, t.Any]] = None,
     sample_rows: int = 0,
     alert_target: t.Optional[t.Any] = None,
+    console_summary: bool = True,
 ) -> "Config":
     """Enable observability for the SQLMesh project whose ``config.py`` calls this.
 
@@ -70,6 +71,8 @@ def install(
             that ``sqlmesh-observe monitor`` sends its grouped messages through. Only ``monitor``
             uses it: it is not added to ``config.notification_targets``, so SQLMesh never calls
             it during a plan or run.
+        console_summary: After a plan or run, print a short summary when the passive monitors
+            find an anomaly or a schema change in it. Nothing is printed when there is no news.
 
     Returns:
         The same ``config`` object.
@@ -83,9 +86,16 @@ def install(
         "monitors": monitors,
         "sample_rows": sample_rows,
         "alert_target": alert_target,
+        "console_summary": console_summary,
     }
     _configure_writer(
-        collector, config, connection, schema, sample_rows, normalize_monitors(monitors)
+        collector,
+        config,
+        connection,
+        schema,
+        sample_rows,
+        normalize_monitors(monitors),
+        console_summary,
     )
     wrap_console(get_console())
     if not any(isinstance(target, ObservabilityTarget) for target in config.notification_targets):
@@ -100,6 +110,7 @@ def _configure_writer(
     schema: str,
     sample_rows: int,
     monitors: "MonitorSettings",
+    console_summary: bool = True,
 ) -> None:
     """Point the collector at a writer for ``gateway``. Re-loading ``config.py`` reuses it."""
     from sqlmesh_observability.writer import Writer
@@ -113,11 +124,17 @@ def _configure_writer(
         collector.writer = None
         return
     writer = collector.writer
-    if writer is not None and writer.settings() == (gateway, schema, sample_rows, monitors):
+    wanted = (gateway, schema, sample_rows, monitors, console_summary)
+    if writer is not None and writer.settings() == wanted:
         writer.config = config  # the newest load of config.py wins
         return
     collector.writer = Writer(
-        config, gateway, schema=schema, sample_rows=sample_rows, monitors=monitors
+        config,
+        gateway,
+        schema=schema,
+        sample_rows=sample_rows,
+        monitors=monitors,
+        console_summary=console_summary,
     )
 
 

@@ -15,6 +15,7 @@ import logging
 import queue
 import threading
 import typing as t
+from dataclasses import dataclass
 
 from sqlglot import exp
 
@@ -168,8 +169,10 @@ class Writer:
         sample_rows: int = 0,
         flush_timeout: float = 60.0,
         monitors: t.Optional[MonitorSettings] = None,
+        console_summary: bool = True,
     ) -> None:
         self.config = config
+        self.console_summary = console_summary
         self.monitors = monitors or MonitorSettings()
         self.gateway = gateway
         self.schema = schema
@@ -184,10 +187,12 @@ class Writer:
         self._failures: t.List[t.Tuple[str, str]] = []
         self._warned: t.Set[str] = set()
         self._failures_lock = threading.Lock()
+        # News for the plan/run summary, recorded on the writer thread (see summarize()).
+        self._news: t.List[News] = []
         atexit.register(self.drain)
 
-    def settings(self) -> t.Tuple[str, str, int, MonitorSettings]:
-        return (self.gateway, self.schema, self.sample_rows, self.monitors)
+    def settings(self) -> t.Tuple[str, str, int, MonitorSettings, bool]:
+        return (self.gateway, self.schema, self.sample_rows, self.monitors, self.console_summary)
 
     # --- Submission ------------------------------------------------------------------------
 
@@ -198,6 +203,7 @@ class Writer:
         self._queue.put((invocation, done))
         written = done.wait(self.flush_timeout if timeout is None else timeout)
         self.warn()
+        self.summarize()
         return written
 
     # --- Failures --------------------------------------------------------------------------
@@ -225,12 +231,29 @@ class Writer:
                 from sqlmesh.core.console import get_console
 
                 get_console().log_warning(
-                    f"sqlmesh-observability {what} in schema {self.schema}: {first}. "
+                    f"sqlmesh-observability {what} in schema {self.schema}: {_sentence(first)} "
                     "Runs are unaffected.",
                     f"sqlmesh-observability {what} in schema {self.schema}:\n{detail}",
                 )
             except Exception:
                 logger.warning("sqlmesh-observability %s: %s", what, first)
+
+    def _record_news(self, items: t.Iterable["News"]) -> None:
+        with self._failures_lock:
+            self._news.extend(items)
+
+    def summarize(self) -> None:
+        """Print what the passive monitors found in this invocation, if anything."""
+        with self._failures_lock:
+            news, self._news = self._news, []
+        if not news or not self.console_summary:
+            return
+        try:
+            from sqlmesh.core.console import get_console
+
+            get_console().log_status_update(summary_text(news))
+        except Exception:
+            logger.debug("sqlmesh-observability: could not print the summary", exc_info=True)
 
     def drain(self, timeout: float = 30.0) -> None:
         """Wait for queued invocations to be written (``atexit`` backstop)."""
@@ -322,6 +345,8 @@ class Writer:
                     invocation, self._sample_adapter(), adapter, settings
                 )
                 self._replace_metrics(log, rows)
+                if self.console_summary:
+                    self._record_news(self._new_anomalies(log, rows))
             except Exception as error:
                 self._failed("could not write monitor metrics", error)
         if settings.schema and invocation.schemas:
@@ -358,6 +383,77 @@ class Writer:
                     matches.append(exp.column("interval_start").is_(exp.null()))
                 adapter.delete_from(table, exp.and_(where, exp.or_(*matches)))
             self._insert(adapter, "metrics", rows)
+
+    def _new_anomalies(
+        self, adapter: LogTables, rows: t.List[t.Dict[str, t.Any]]
+    ) -> t.List["News"]:
+        """Score the intervals this invocation measured against each series' history."""
+        from sqlmesh_observability.textfmt import expected_range, number
+
+        fresh: t.Dict[t.Tuple[str, str, str, str], t.Set[datetime.datetime]] = {}
+        for row in rows:
+            when = monitors._naive_utc(row["interval_start"])
+            if when is not None and row.get("metric_value") is not None:
+                key = (row["model_name"], row["version"], row["metric_name"], row["column_name"])
+                fresh.setdefault(key, set()).add(when)
+        if not fresh:
+            return []
+        names = sorted({key[0] for key in fresh})
+        metric_names = sorted({key[2] for key in fresh})
+        history: t.Dict[t.Tuple[str, str, str, str], t.Dict[datetime.datetime, t.Any]] = {}
+        for start in range(0, len(names), _INSERT_CHUNK):
+            chunk = names[start : start + _INSERT_CHUNK]
+            query = (
+                exp.select(
+                    "model_name",
+                    "version",
+                    "metric_name",
+                    "column_name",
+                    "interval_start",
+                    "metric_value",
+                    "updated_at",
+                )
+                .from_(self._table("metrics"))
+                .where(
+                    exp.and_(
+                        exp.column("model_name").isin(*(exp.Literal.string(n) for n in chunk)),
+                        exp.column("metric_name").isin(
+                            *(exp.Literal.string(n) for n in metric_names)
+                        ),
+                    )
+                )
+            )
+            for model_name, version, metric, column, when, value, updated in adapter.fetchall(
+                query
+            ):
+                key = (str(model_name), str(version), str(metric), str(column or ""))
+                at = monitors._naive_utc(when)
+                if key not in fresh or at is None:
+                    continue
+                stamp = monitors._naive_utc(updated) or datetime.datetime.min
+                by_interval = history.setdefault(key, {})
+                if at not in by_interval or stamp > by_interval[at][0]:
+                    by_interval[at] = (stamp, None if value is None else float(value))
+
+        news: t.List[News] = []
+        for key, by_interval in sorted(history.items()):
+            model_name, _, metric, column = key
+            settings = self.monitors.score_for(metric)
+            ordered = sorted(by_interval.items())
+            scored = monitors.score_series([(at, value) for at, (_, value) in ordered], settings)
+            label = metric + (f"({column})" if column else "")
+            for point in scored:
+                if point.anomaly and point.interval_start in fresh[key]:
+                    expected = expected_range(point.mean, point.stddev, settings.threshold)
+                    news.append(
+                        News(
+                            kind="anomaly",
+                            model_name=model_name,
+                            text=f"{label} {number(point.value)} on "
+                            f"{point.interval_start:%Y-%m-%d} (expected {expected})",
+                        )
+                    )
+        return news
 
     def _recorded_schemas(
         self, adapter: LogTables, model_names: t.Iterable[str]
@@ -416,6 +512,14 @@ class Writer:
                 )
             self._insert(adapter, "schema_columns", column_rows)
             self._insert(adapter, "schema_changes", change_rows)
+        self._record_news(
+            News(
+                kind="schema",
+                model_name=row["model_name"],
+                text=f"{row['column_name']} {_change_text(row)}",
+            )
+            for row in change_rows
+        )
 
     def _insert(self, adapter: LogTables, name: str, rows: t.List[t.Dict[str, t.Any]]) -> None:
         columns = TABLES[name]
@@ -532,3 +636,57 @@ def _plain(record: t.Mapping[str, t.Any]) -> t.Dict[str, t.Any]:
             missing = False
         out[str(key)] = None if missing else value
     return out
+
+
+def _sentence(text: str) -> str:
+    """End ``text`` with a full stop unless it already ends in punctuation."""
+    text = text.rstrip()
+    return text if text.endswith((".", "!", "?")) else f"{text}."
+
+
+def _change_text(row: t.Mapping[str, t.Any]) -> str:
+    if row["change_type"] == "retyped":
+        return f"retyped {row['old_type']} → {row['new_type']}"
+    if row["change_type"] == "added" and row.get("new_type"):
+        return f"added ({row['new_type']})"
+    return str(row["change_type"])
+
+
+@dataclass(frozen=True)
+class News:
+    """One thing the passive monitors found in an invocation, for the plan/run summary."""
+
+    kind: str  # "anomaly" or "schema"
+    model_name: str
+    text: str
+
+
+_SUMMARY_LINES = 10
+
+
+def summary_text(news: t.Sequence[News]) -> str:
+    """Rich markup for the console: a count line, one line per item, and where to look next."""
+    from rich.markup import escape
+
+    from sqlmesh_observability.textfmt import short_name
+
+    anomalies = sum(1 for n in news if n.kind == "anomaly")
+    changes = len(news) - anomalies
+    counts = []
+    if anomalies:
+        counts.append(f"{anomalies} anomal{'y' if anomalies == 1 else 'ies'}")
+    if changes:
+        counts.append(f"{changes} schema change{'' if changes == 1 else 's'}")
+    ordered = sorted(news, key=lambda n: (n.kind != "anomaly", n.model_name))
+    lines = [f"[bold]sqlmesh-observability:[/bold] {', '.join(counts)}"]
+    for item in ordered[:_SUMMARY_LINES]:
+        mark = "[yellow]⚠[/yellow]" if item.kind == "anomaly" else "[cyan]↻[/cyan]"
+        lines.append(
+            f"  {mark} [bold]{escape(short_name(item.model_name))}[/bold]  {escape(item.text)}"
+        )
+    if len(ordered) > _SUMMARY_LINES:
+        lines.append(f"  [dim]… and {len(ordered) - _SUMMARY_LINES} more[/dim]")
+    models = {short_name(n.model_name) for n in news}
+    target = f" {models.pop()}" if len(models) == 1 else ""
+    lines.append(f"  [dim]→ sqlmesh-observe status{escape(target)}[/dim]\n")
+    return "\n".join(lines)

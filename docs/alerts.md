@@ -23,7 +23,8 @@ config = install(Config(...), "warehouse", alert_target=TeamChat())
 sqlmesh-observe monitor            # e.g. every 10 minutes from cron or your orchestrator
 ```
 
-Without an `alert_target`, `monitor` prints the messages instead.
+Without an `alert_target`, `monitor` prints the messages instead. `monitor --dry-run` shows what
+would be sent without sending it; see [the CLI reference](cli.md#monitor).
 
 ## What gets sent
 
@@ -39,10 +40,13 @@ They are grouped by model owner, read from SQLMesh state. Models without an owne
 message. A message looks like this:
 
 ```
-sqlmesh-observe: 2 new issues in prod for payments-team
-- db.analytics.payments · not_null(columns := (payment_id)) · 2024-01-01 · blocking failure · 2 rows
+sqlmesh-observe: 2 new issues in prod for payments-team (4 intervals)
+- db.analytics.payments · not_null(columns := (payment_id)) · 2024-01-01 → 2024-01-03 (3 intervals) · blocking failure · 6 rows
 - db.analytics.orders · row_count anomaly · 2024-01-16 · anomaly · 481 (expected 96.47 – 112.38)
 ```
+
+A signal that fails on several intervals is one line with the date range, and failing rows are
+summed. For an anomaly over several intervals, the line shows the latest value.
 
 ## What your target receives
 
@@ -58,7 +62,7 @@ target.send(notification_status, msg, owner=..., alerts=[...])
 | `notification_status` | `NotificationStatus.FAILURE` if the group has a blocking failure or an audit error, otherwise `NotificationStatus.WARNING`. |
 | `msg` | The message text shown above. |
 | `owner` | The owner, or `None` for the group without one. |
-| `alerts` | One dict per line: `kind` (`audit` or `anomaly`), `severity`, `model_name`, `owner`, `signal`, `interval_start`, `status`, `detail`, `invocation_id`. |
+| `alerts` | One dict per interval, not per line: `kind` (`audit` or `anomaly`), `severity`, `model_name`, `owner`, `signal`, `interval_start`, `status`, `detail`, `invocation_id`, `rows` (failing rows, for audit failures). |
 
 ## Delivery
 
