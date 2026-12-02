@@ -1,8 +1,9 @@
 # Audits
 
-The package ships four SQLMesh audits. Three work like Elementary's `volume_anomalies`,
-`freshness_anomalies`, and `column_anomalies` tests, and [`relationships`](#relationships) works
-like dbt's `relationships` test, which SQLMesh has no built-in for. They are ordinary SQLMesh
+The package ships five SQLMesh audits. Three work like Elementary's `volume_anomalies`,
+`freshness_anomalies`, and `column_anomalies` tests. [`relationships`](#relationships) and
+[`row_count_matches`](#row_count_matches) work like dbt's `relationships` and dbt_utils'
+`equal_rowcount`, which SQLMesh has no built-ins for. They are ordinary SQLMesh
 audits, so they run on every plan and run, and a blocking one stops a plan before promotion.
 
 SQLMesh's own built-in audits cover most other dbt tests. [Coming from dbt](dbt-tests.md) maps
@@ -18,7 +19,8 @@ sqlmesh-observe init-audits
 ```
 
 This writes `audits/volume_anomaly.sql`, `audits/freshness_anomaly.sql`,
-`audits/column_anomaly.sql`, `audits/relationships.sql`, and `macros/observability_audits.py`. Then attach the audits per
+`audits/column_anomaly.sql`, `audits/relationships.sql`, `audits/row_count_matches.sql`, and
+`macros/observability_audits.py`. Then attach the audits per
 model:
 
 ```sql
@@ -106,6 +108,33 @@ It is blocking by default, like the dbt test. Add `blocking := false` to only wa
 is NULL pass; add `not_null(columns := (customer_id))` to require a key. On an incremental model
 only the processed interval is checked, but `to` is read in full on every run, so point it at a
 table whose size you are happy to scan that often.
+
+## `row_count_matches`
+
+Fails when this model's row count differs from another table's by more than a tolerance, like
+dbt_utils' `equal_rowcount`. Use it to catch rows lost or duplicated between a source and a model
+built from it.
+
+```sql
+audits (
+  row_count_matches(
+    to := raw.orders,
+    to_condition := order_date BETWEEN @start_ds AND @end_ds
+  )
+)
+```
+
+| Argument | Default | Meaning |
+| --- | --- | --- |
+| `to` | required | The table or model to compare with. |
+| `tolerance_percent` | `0` | Allowed difference, as a percent of the rows in `to`. `0` means the counts must be equal. |
+| `condition` | `TRUE` | Only count this model's rows where this is true. |
+| `to_condition` | `TRUE` | Only count rows of `to` where this is true. |
+
+It is blocking by default; add `blocking := false` to only warn. On an incremental model only
+the processed interval of this model is counted, so give `to_condition` the same interval, as in
+the example. Otherwise each run compares one interval with the whole of `to`. A failure returns
+both counts.
 
 ## Things to know
 

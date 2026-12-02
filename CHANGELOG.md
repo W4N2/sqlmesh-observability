@@ -15,6 +15,8 @@ not in a SQLMesh release yet. The pre-releases below are tested against SQLMesh 
 - A `relationships` audit, the same check as dbt's `relationships` test, which SQLMesh has no
   built-in for: every non-null key in a model exists in another table. Blocking by default; takes
   `condition` and `to_condition` filters. Run `sqlmesh-observe init-audits` to copy it in.
+- A `row_count_matches` audit, like dbt_utils' `equal_rowcount`: this model's row count matches
+  another table's, exactly or within `tolerance_percent`. Blocking by default.
 - A [Coming from dbt](https://w4n2.github.io/sqlmesh-observability/dbt-tests/) docs page mapping
   each dbt, dbt_utils, dbt_expectations, and Elementary test to its SQLMesh built-in audit or to
   this package's audits and monitors.

@@ -310,7 +310,8 @@ def test_audits_render_in_other_project_dialects(tmp_path: Path, dialect: str) -
             "volume_anomaly(time_column := ds, source := obs.daily, "
             "spike_failure_percent_threshold := 50, drop_failure_percent_threshold := 20), "
             "column_anomaly(column := id, metric := null_rate, time_column := ds, "
-            "source := obs.daily), " + FRESHNESS + ", " + RELATIONSHIPS,
+            "source := obs.daily), " + FRESHNESS + ", " + RELATIONSHIPS + ", "
+            "row_count_matches(to := raw.events, to_condition := ds BETWEEN @start_ds AND @end_ds)",
         ).replace("__EXTRA__", "")
     )
     copy_audits(root)
@@ -334,6 +335,7 @@ def test_audits_render_in_other_project_dialects(tmp_path: Path, dialect: str) -
         "column_anomaly",
         "freshness_anomaly",
         "relationships",
+        "row_count_matches",
     }
     for query in rendered.values():
         sql = query.sql(dialect=dialect, unsupported_level=sqlglot.ErrorLevel.RAISE)
@@ -399,6 +401,7 @@ def test_init_audits_copies_and_protects_edits(tmp_path: Path) -> None:
         "column_anomaly.sql",
         "freshness_anomaly.sql",
         "relationships.sql",
+        "row_count_matches.sql",
         "volume_anomaly.sql",
     ]
 
@@ -492,3 +495,63 @@ def test_relationships_conditions_filter_both_sides(tmp_path: Path) -> None:
     ((name, count, query),) = FAILURES
     assert name == "relationships" and count == 1
     assert [row[1] for row in project.rows(query)] == [1]
+
+
+# --- row_count_matches --------------------------------------------------------------------------
+
+
+def _row_count_project(tmp_path: Path, audit: str) -> AuditProject:
+    project = _project(tmp_path, audit)
+    project.context.engine_adapter.execute("CREATE TABLE raw.copy (ds DATE, id INT)")
+    return project
+
+
+def _copy_days(project: AuditProject, first: int, last: int, rows: int) -> None:
+    for day in range(first, last + 1):
+        project.context.engine_adapter.execute(
+            f"INSERT INTO raw.copy SELECT DATE '2024-01-{day:02d}', i FROM range({rows}) t(i)"
+        )
+
+
+SCOPED = "to_condition := ds BETWEEN @start_ds AND @end_ds"
+
+
+def test_row_count_matches_compares_the_interval_with_a_scoped_table(tmp_path: Path) -> None:
+    project = _row_count_project(
+        tmp_path, f"row_count_matches(to := raw.copy, {SCOPED}, blocking := false)"
+    )
+    project.add_days(1, 3, rows=10)
+    _copy_days(project, 1, 2, rows=10)
+    _copy_days(project, 3, 3, rows=12)  # day 3 lost 2 rows on the way
+    project.plan(execution_time="2024-01-04")
+    ((name, count, query),) = FAILURES
+    assert name == "row_count_matches" and count == 1
+    assert project.rows(query) == [(10, 12)]
+
+
+def test_row_count_matches_tolerance(tmp_path: Path) -> None:
+    audit = f"row_count_matches(to := raw.copy, {SCOPED}, tolerance_percent := 25)"
+    project = _row_count_project(tmp_path, audit)
+    project.add_days(1, 1, rows=10)
+    _copy_days(project, 1, 1, rows=12)  # 2 of 12 is under 25%
+    project.plan(execution_time="2024-01-02")
+    assert FAILURES == []
+
+
+def test_row_count_matches_is_blocking_by_default(tmp_path: Path) -> None:
+    from sqlmesh.utils.errors import PlanError
+
+    project = _row_count_project(tmp_path, f"row_count_matches(to := raw.copy, {SCOPED})")
+    project.add_days(1, 1, rows=10)
+    with pytest.raises(PlanError):  # raw.copy is empty
+        project.plan(execution_time="2024-01-02")
+
+
+def test_row_count_matches_transpiles(tmp_path: Path) -> None:
+    project = _row_count_project(
+        tmp_path,
+        f"row_count_matches(to := raw.copy, {SCOPED}, tolerance_percent := 5, blocking := false)",
+    )
+    project.add_days(1, 1, rows=10)
+    project.plan(execution_time="2024-01-02")
+    _assert_round_trip(project, FAILURES[0][2])

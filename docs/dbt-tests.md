@@ -55,7 +55,8 @@ this package · ⬜ no equivalent yet
 | `mutually_exclusive_ranges` | `mutually_exclusive_ranges(lower_bound_column := starts, upper_bound_column := ends)` | ✅ |
 | `relationships_where` | [`relationships(..., condition := ..., to_condition := ...)`](audits.md#relationships) | 📦 |
 | `recency` | [`freshness_anomaly(time_column := updated_at, source := this.model, warn_after_hours := 24)`](audits.md#freshness_anomaly) | 📦 |
-| `equal_rowcount`, `fewer_rows_than` | | ⬜ |
+| `equal_rowcount` | [`row_count_matches(to := other.model)`](audits.md#row_count_matches) | 📦 |
+| `fewer_rows_than` | | ⬜ |
 | `equality`, `cardinality_equality` | | ⬜ |
 
 ## dbt_expectations
@@ -74,7 +75,7 @@ this package · ⬜ no equivalent yet
 | `expect_table_row_count_to_be_between` (minimum only) | `number_of_rows(threshold := 99)`: fails unless there are more than 99 rows | ✅ |
 | `expect_column_values_to_be_within_n_stdevs` | `z_score(column := col, threshold := 3)` | ✅ |
 | `expect_row_values_to_have_recent_data` | [`freshness_anomaly(...)`](audits.md#freshness_anomaly) | 📦 |
-| `expect_table_row_count_to_equal_other_table` | | ⬜ |
+| `expect_table_row_count_to_equal_other_table` | [`row_count_matches(to := other.model)`](audits.md#row_count_matches) | 📦 |
 
 SQLMesh also has `valid_email`, `valid_url`, `valid_uuid`, `valid_http_method`, `kl_divergence`,
 and `chi_square`. See SQLMesh's
