@@ -91,7 +91,7 @@ for every built-in and its arguments.
 | `column_anomalies` (`null_count`, `average`) | [`column_anomaly(column := col, metric := null_rate)`](audits.md#column_anomaly) or `metric := mean` | 📦 |
 | `all_columns_anomalies` | The [column monitors](monitors.md), one entry per column | 🔭 |
 | `schema_changes` | The [schema monitor](monitors.md), which records added, removed, and retyped columns | 🔭 |
-| `dimension_anomalies` | | ⬜ |
+| `dimension_anomalies` | [`dimension_anomaly(dimension := country, time_column := ds, source := this.model)`](audits.md#dimension_anomaly) | 📦 |
 
 Audits run during plans and runs, and a blocking one stops a bad deploy. Monitors only record and
 score after the fact, and show up in the [report](report.md), [alerts](alerts.md), and the

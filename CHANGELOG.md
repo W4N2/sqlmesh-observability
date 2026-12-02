@@ -17,6 +17,9 @@ not in a SQLMesh release yet. The pre-releases below are tested against SQLMesh 
   `condition` and `to_condition` filters. Run `sqlmesh-observe init-audits` to copy it in.
 - A `row_count_matches` audit, like dbt_utils' `equal_rowcount`: this model's row count matches
   another table's, exactly or within `tolerance_percent`. Blocking by default.
+- A `dimension_anomaly` audit, like Elementary's `dimension_anomalies`: row counts per value of
+  a column, each scored against its own history, so one segment vanishing is caught even when
+  the total is normal. Scores the 100 largest values by default (`max_dimensions`).
 - A [Coming from dbt](https://w4n2.github.io/sqlmesh-observability/dbt-tests/) docs page mapping
   each dbt, dbt_utils, dbt_expectations, and Elementary test to its SQLMesh built-in audit or to
   this package's audits and monitors.

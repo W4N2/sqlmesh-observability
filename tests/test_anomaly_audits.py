@@ -264,13 +264,16 @@ def test_freshness_anomaly_audit(tmp_path: Path) -> None:
 def _assert_round_trip(project: AuditProject, query: "exp.Query") -> None:
     import sqlglot
 
-    expected = project.rows(query)
+    def rows(sql: t.Any) -> t.List[str]:  # audits have no ORDER BY, so compare as a multiset
+        return sorted(map(repr, project.context.engine_adapter.fetchall(sql)))
+
+    expected = rows(query)
     assert expected, "round trip needs a query that returns rows"
     for dialect in ("snowflake", "bigquery"):
         sql = query.sql(dialect=dialect, unsupported_level=sqlglot.ErrorLevel.RAISE)
         parsed = sqlglot.parse_one(sql, read=dialect)
         back = parsed.sql(dialect="duckdb", unsupported_level=sqlglot.ErrorLevel.RAISE)
-        assert project.context.engine_adapter.fetchall(back) == expected, (dialect, sql)
+        assert rows(back) == expected, (dialect, sql)
 
 
 def test_volume_anomaly_audit_transpiles(tmp_path: Path) -> None:
@@ -311,7 +314,8 @@ def test_audits_render_in_other_project_dialects(tmp_path: Path, dialect: str) -
             "spike_failure_percent_threshold := 50, drop_failure_percent_threshold := 20), "
             "column_anomaly(column := id, metric := null_rate, time_column := ds, "
             "source := obs.daily), " + FRESHNESS + ", " + RELATIONSHIPS + ", "
-            "row_count_matches(to := raw.events, to_condition := ds BETWEEN @start_ds AND @end_ds)",
+            "row_count_matches(to := raw.events, "
+            "to_condition := ds BETWEEN @start_ds AND @end_ds), " + DIMENSION,
         ).replace("__EXTRA__", "")
     )
     copy_audits(root)
@@ -336,6 +340,7 @@ def test_audits_render_in_other_project_dialects(tmp_path: Path, dialect: str) -
         "freshness_anomaly",
         "relationships",
         "row_count_matches",
+        "dimension_anomaly",
     }
     for query in rendered.values():
         sql = query.sql(dialect=dialect, unsupported_level=sqlglot.ErrorLevel.RAISE)
@@ -399,6 +404,7 @@ def test_init_audits_copies_and_protects_edits(tmp_path: Path) -> None:
     names = sorted(p.name for p in shipped.iterdir() if p.name.endswith(".sql"))
     assert names == [
         "column_anomaly.sql",
+        "dimension_anomaly.sql",
         "freshness_anomaly.sql",
         "relationships.sql",
         "row_count_matches.sql",
@@ -554,4 +560,70 @@ def test_row_count_matches_transpiles(tmp_path: Path) -> None:
     )
     project.add_days(1, 1, rows=10)
     project.plan(execution_time="2024-01-02")
+    _assert_round_trip(project, FAILURES[0][2])
+
+
+# --- dimension_anomaly --------------------------------------------------------------------------
+
+DIMENSION = "dimension_anomaly(dimension := id, time_column := ds, source := obs.daily)"
+
+
+def _insert(project: AuditProject, day: int, value: int, rows: int) -> None:
+    project.context.engine_adapter.execute(
+        f"INSERT INTO raw.events SELECT DATE '2024-01-{day:02d}', {value} FROM range({rows}) t(i)"
+    )
+
+
+def _segments(tmp_path: Path, audits: str, day16: t.Dict[int, int]) -> AuditProject:
+    """Values 0 and 1 at 10 rows a day for 15 days, then ``day16`` rows per value."""
+    project = _project(tmp_path, audits)
+    for day in range(1, 16):
+        _insert(project, day, 0, 10)
+        _insert(project, day, 1, 10)
+    project.plan(execution_time="2024-01-16")
+    assert FAILURES == [], "stable segments must not flag"
+    for value, rows in day16.items():
+        _insert(project, 16, value, rows)
+    project.run(execution_time="2024-01-17")
+    return project
+
+
+def _flagged_segments(project: AuditProject) -> t.List[t.Tuple[str, str, int]]:
+    found = []
+    for name, _, query in FAILURES:
+        if name == "dimension_anomaly":
+            found += [(str(r[0])[:10], str(r[1]), int(r[2])) for r in project.rows(query)]
+    return sorted(found)
+
+
+def test_dimension_anomaly_finds_a_segment_that_vanished(tmp_path: Path) -> None:
+    project = _segments(tmp_path, f"{DIMENSION}, {VOLUME}", {0: 20})  # total unchanged
+    assert _flagged_segments(project) == [("2024-01-16", "0", 20), ("2024-01-16", "1", 0)]
+    assert "volume_anomaly" not in {name for name, _, _ in FAILURES}
+
+
+def test_dimension_anomaly_scores_only_the_largest_values(tmp_path: Path) -> None:
+    audit = DIMENSION.replace("source := obs.daily", "source := obs.daily, max_dimensions := 1")
+    project = _project(tmp_path, audit)
+    for day in range(1, 16):
+        _insert(project, day, 0, 10)
+        _insert(project, day, 1, 5)
+    project.plan(execution_time="2024-01-16")
+    _insert(project, 16, 0, 10)  # value 1 vanishes, but only value 0 is scored
+    project.run(execution_time="2024-01-17")
+    assert _flagged_segments(project) == []
+
+
+def test_dimension_anomaly_needs_history(tmp_path: Path) -> None:
+    project = _project(tmp_path, DIMENSION)
+    for day in range(1, 4):
+        _insert(project, day, 0, 10)
+    project.plan(execution_time="2024-01-04")
+    _insert(project, 4, 0, 500)
+    project.run(execution_time="2024-01-05")
+    assert FAILURES == []
+
+
+def test_dimension_anomaly_transpiles(tmp_path: Path) -> None:
+    project = _segments(tmp_path, DIMENSION, {0: 20})
     _assert_round_trip(project, FAILURES[0][2])
