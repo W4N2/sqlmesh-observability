@@ -116,13 +116,22 @@ def obs_day_spine(
 
 
 @macro()
-def obs_freshness_cutoff(
-    evaluator: t.Any, execution_ts: t.Any, end_ts: t.Any, hours: t.Any
-) -> exp.Expression:
-    """``min(execution_ts, end_ts) - hours`` as a ``CAST('…' AS TIMESTAMP)`` literal."""
+def obs_freshness_cutoff(evaluator: t.Any, *args: t.Any) -> exp.Expression:
+    """``min(execution_ts, end_ts) - hours`` as a ``CAST('…' AS TIMESTAMP)`` literal.
+
+    ``@obs_freshness_cutoff(@warn_after_hours)`` reads the times from the evaluator, because a
+    FULL model has no interval and ``@end_ts`` is undefined there; it then uses the execution
+    time alone. The older ``@obs_freshness_cutoff(@execution_ts, @end_ts, hours)`` still works.
+    """
     from sqlmesh.utils.date import to_datetime
 
-    reference = min(to_datetime(_obs_text(execution_ts)), to_datetime(_obs_text(end_ts)))
+    if len(args) == 3:
+        execution_ts, end_ts, hours = args
+        times = [execution_ts, end_ts]
+    else:
+        (hours,) = args
+        times = [evaluator.locals.get(name) for name in ("execution_ts", "end_ts")]
+    reference = min(to_datetime(_obs_text(value)) for value in times if value is not None)
     cutoff = reference - datetime.timedelta(hours=_obs_int(hours))
     text = cutoff.replace(tzinfo=None).isoformat(sep=" ", timespec="microseconds")
     return exp.cast(exp.Literal.string(text), exp.DataType.build("TIMESTAMP"))

@@ -9,6 +9,7 @@ Audits are attached in the model's `MODEL` block:
 ```sql
 MODEL (
   name analytics.orders,
+  depends_on (analytics.customers),  -- relationships reads it; see the Audits page
   audits (
     not_null(columns := (order_id, customer_id)),
     unique_values(columns := (order_id)),

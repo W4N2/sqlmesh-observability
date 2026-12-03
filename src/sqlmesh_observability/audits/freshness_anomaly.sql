@@ -13,7 +13,8 @@
   The lag is measured against the end of the processed interval, capped at execution time:
   min(@execution_ts, @end_ts) - warn_after_hours. During a backfill each batch is judged by its own
   interval, so loading history oldest-first does not fail every early batch. In a normal run the
-  processed interval ends just before execution time.
+  processed interval ends just before execution time. A FULL model has no interval, so its lag is
+  measured against the execution time.
 
   Returns one row (the latest value found, and the cutoff) when the data is stale or the source is
   empty. Times are compared as timezone-naive timestamps; SQLMesh's execution time is UTC.
@@ -28,10 +29,10 @@ AUDIT (
 
 SELECT
   latest.max_time,
-  @obs_freshness_cutoff(@execution_ts, @end_ts, @warn_after_hours) AS cutoff
+  @obs_freshness_cutoff(@warn_after_hours) AS cutoff
 FROM (
   SELECT MAX(CAST(@time_column AS TIMESTAMP)) AS max_time
   FROM @source
 ) AS latest
 WHERE latest.max_time IS NULL
-  OR latest.max_time < @obs_freshness_cutoff(@execution_ts, @end_ts, @warn_after_hours)
+  OR latest.max_time < @obs_freshness_cutoff(@warn_after_hours)

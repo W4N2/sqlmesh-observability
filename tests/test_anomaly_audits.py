@@ -354,6 +354,32 @@ def _assert_round_trip(project: AuditProject, query: "exp.Query") -> None:
         assert rows(back) == expected, (dialect, sql)
 
 
+FULL_MODEL_SQL = """
+MODEL (
+  name obs.snapshot,
+  kind FULL,
+  start '2024-01-01',
+  audits (freshness_anomaly(time_column := ds, source := obs.snapshot, warn_after_hours := 36))
+);
+
+SELECT CAST(ds AS DATE) AS ds, CAST(id AS INT) AS id FROM raw.events
+"""
+
+
+@pytest.mark.parametrize(("last_day", "flagged"), [(5, False), (3, True)])
+def test_freshness_anomaly_works_on_a_full_model(
+    tmp_path: Path, last_day: int, flagged: bool
+) -> None:
+    """A FULL model has no interval, so @end_ts is undefined there; the audit must still run."""
+    project = _project(tmp_path, FRESHNESS)
+    (project.root / "models" / "daily.sql").unlink()
+    (project.root / "models" / "snapshot.sql").write_text(FULL_MODEL_SQL)
+    project.context.load()
+    project.add_days(1, last_day, rows=10)
+    project.plan(execution_time="2024-01-06")
+    assert [name for name, _, _ in FAILURES] == (["freshness_anomaly"] if flagged else [])
+
+
 def test_volume_anomaly_audit_transpiles(tmp_path: Path) -> None:
     project = _stable_then(tmp_path, VOLUME, day16_rows=100)
     _assert_round_trip(project, FAILURES[0][2])

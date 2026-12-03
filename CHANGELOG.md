@@ -63,6 +63,15 @@ not in a SQLMesh release yet. The pre-releases below are tested against SQLMesh 
   recovers.
 - The expected range shown for a count, lag, or null rate could go below 0 (or a null rate above
   1).
+- `freshness_anomaly` failed the plan on a FULL model, which has no interval: `@end_ts` is
+  undefined there. Its lag is now measured against the execution time. Run
+  `sqlmesh-observe init-audits --force` to update copied audits.
+
+### Docs
+
+- The Audits page explains how the anomaly audits decide, shows what a failure looks like, and
+  gives examples for every audit, a settings guide, and a complete model. `relationships` and
+  `row_count_matches` need the other model in `depends_on` when `to` is a SQLMesh model.
 
 ## [0.1.0a8] - 2026-12-02
 
