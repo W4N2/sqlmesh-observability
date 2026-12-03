@@ -68,7 +68,7 @@ the last part of their name, use the longer name. The same rule applies to the `
 
 Every metric series is scored with the `volume_anomaly` rule when it is read. Each point is
 compared with the points in the `training_days` before it, and flagged when
-`|value - mean| > threshold * stddev`.
+`|value - mean| > threshold * stddev` and the change is more than 1% of the mean.
 
 `volume` and `freshness` accept the scoring settings as a dict in place of `True`:
 
@@ -78,14 +78,28 @@ monitors={"volume": {"training_days": 28, "threshold": 4, "spike_failure_percent
 
 | Setting | Default |
 | --- | --- |
-| `training_days` | `14` |
+| `training_days` | `14` (weeks with `day_of_week`) |
+| `seasonality` | off; `"day_of_week"` compares a point only with the same weekday |
 | `min_buckets` | `7` |
 | `threshold` | `3` |
-| `spike_failure_percent_threshold` | off |
-| `drop_failure_percent_threshold` | off |
+| `spike_failure_percent_threshold` | `1`; `None` flags any spike |
+| `drop_failure_percent_threshold` | `1`; `None` flags any drop |
 
-Column metrics use the defaults. On a flat history, any change is flagged unless a percent
-threshold is set.
+Column metrics use the defaults. See the audits' [weekly patterns](audits.md#weekly-patterns) for
+when `day_of_week` helps.
+
+**Outages stay flagged.** Without this rule, an outage would become its own history and stop
+being flagged within days. Instead, once a point is flagged:
+
+- a row count that stays at 0 stays flagged until rows return;
+- a freshness lag that keeps growing (nothing new arrived) stays flagged until the table updates.
+
+These points are shown against the history from before the problem started. Any other change,
+such as a table that doubles in size and stays there, becomes the new normal after
+`training_days`.
+
+The expected range shown next to a value stays within what the metric can be: never below 0
+for counts, lags, and rates, and never above 1 for a null rate.
 
 ## When metrics run
 

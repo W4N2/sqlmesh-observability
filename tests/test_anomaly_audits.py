@@ -7,6 +7,7 @@ failures through SQLMesh's public ``audit_failure`` notification.
 
 from __future__ import annotations
 
+import datetime
 import typing as t
 from pathlib import Path
 
@@ -239,6 +240,83 @@ def test_volume_anomaly_ignore_small_changes(
     assert _flagged_days(project, "volume_anomaly") == (["2024-01-16"] if flagged else [])
     if flagged:
         _assert_round_trip(project, FAILURES[0][2])
+
+
+def _add_date(project: AuditProject, day: datetime.date, rows: int) -> None:
+    if rows:
+        project.context.engine_adapter.execute(
+            f"INSERT INTO raw.events SELECT DATE '{day.isoformat()}', i FROM range({rows}) t(i)"
+        )
+
+
+def _run_days(project: AuditProject, first: int, last: int) -> None:
+    for day in range(first, last + 1):
+        project.run(execution_time=f"2024-01-{day + 1:02d}")
+
+
+def test_volume_anomaly_keeps_flagging_a_source_that_stopped(tmp_path: Path) -> None:
+    """Replay finding: the empty days became their own history and the audit went quiet."""
+    project = _project(tmp_path, VOLUME)
+    project.add_days(1, 15, rows=10)
+    project.plan(execution_time="2024-01-16")
+    _run_days(project, 16, 26)
+
+    # Flagged while at least min_buckets (7) days of the 14-day window are from before the gap.
+    assert _flagged_days(project, "volume_anomaly") == [f"2024-01-{d}" for d in range(16, 24)]
+
+
+def test_volume_anomaly_does_not_flag_the_weekends_of_a_weekday_only_table(
+    tmp_path: Path,
+) -> None:
+    import datetime
+
+    project = _project(tmp_path, VOLUME)
+    for offset in range(31):  # 2024-01-01 is a Monday
+        day = datetime.date(2024, 1, 1) + datetime.timedelta(days=offset)
+        _add_date(project, day, 0 if day.weekday() >= 5 else 10)
+    project.plan(execution_time="2024-02-01")
+
+    assert FAILURES == []
+
+
+def test_volume_anomaly_ignores_a_one_percent_change_by_default(tmp_path: Path) -> None:
+    """A table that rarely changes size must not be flagged each time it grows by a row."""
+    project = _project(tmp_path, VOLUME)
+    project.add_days(1, 15, rows=200)
+    project.plan(execution_time="2024-01-16")
+    project.add_days(16, 16, rows=201)
+    project.run(execution_time="2024-01-17")
+
+    assert FAILURES == []
+
+
+def _weekly(tmp_path: Path, audit: str, tuesday_rows: int) -> AuditProject:
+    """Four weeks of 100 rows on weekdays and 50 on weekends, then Tuesday 2024-01-30."""
+    import datetime
+
+    project = _project(tmp_path, audit)
+    for offset in range(29):
+        day = datetime.date(2024, 1, 1) + datetime.timedelta(days=offset)
+        _add_date(project, day, 50 if day.weekday() >= 5 else 100)
+    project.plan(execution_time="2024-01-30")
+    assert FAILURES == [], "weekends are normal here"
+    _add_date(project, datetime.date(2024, 1, 30), tuesday_rows)
+    project.run(execution_time="2024-01-31")
+    return project
+
+
+def test_volume_anomaly_misses_a_weekday_drop_hidden_by_quiet_weekends(tmp_path: Path) -> None:
+    assert _flagged_days(_weekly(tmp_path, VOLUME, 60), "volume_anomaly") == []
+
+
+def test_volume_anomaly_day_of_week_compares_with_the_same_weekday(tmp_path: Path) -> None:
+    audit = (
+        "volume_anomaly(time_column := ds, source := obs.daily, seasonality := 'day_of_week', "
+        "training_days := 4, min_buckets := 3)"
+    )
+    project = _weekly(tmp_path, audit, 60)
+    assert _flagged_days(project, "volume_anomaly") == ["2024-01-30"]
+    _assert_round_trip(project, FAILURES[0][2])
 
 
 # --- freshness_anomaly ----------------------------------------------------------------------------
@@ -627,3 +705,60 @@ def test_dimension_anomaly_needs_history(tmp_path: Path) -> None:
 def test_dimension_anomaly_transpiles(tmp_path: Path) -> None:
     project = _segments(tmp_path, DIMENSION, {0: 20})
     _assert_round_trip(project, FAILURES[0][2])
+
+
+def test_dimension_anomaly_min_rows_skips_rare_values(tmp_path: Path) -> None:
+    """Replay finding: values averaging a few rows a day flagged on most noisy days."""
+
+    def project_with(audit: str, root: str) -> AuditProject:
+        project = _project(tmp_path / root, audit)
+        for day in range(1, 16):
+            _insert(project, day, 0, 10)
+            _insert(project, day, 1, 2 + day % 2)  # a rare value: 2 or 3 rows a day
+        project.plan(execution_time="2024-01-16")
+        _insert(project, 16, 0, 10)
+        _insert(project, 16, 1, 7)
+        project.run(execution_time="2024-01-17")
+        return project
+
+    noisy = project_with(DIMENSION, "noisy")
+    assert _flagged_segments(noisy) == [("2024-01-16", "1", 7)]
+    FAILURES.clear()
+    quiet = project_with(DIMENSION.replace("obs.daily)", "obs.daily, min_rows := 5)"), "quiet")
+    assert _flagged_segments(quiet) == []
+
+
+def _weekly_values(tmp_path: Path, audit: str) -> AuditProject:
+    """Value 100 on weekdays and 50 on weekends for four weeks, then 60 on Tuesday 2024-01-30."""
+    import datetime
+
+    project = _project(tmp_path, audit)
+    for day in range(1, 30):
+        weekend = datetime.date(2024, 1, day).weekday() >= 5
+        _insert(project, day, 50 if weekend else 100, 50 if weekend else 100)
+    project.plan(execution_time="2024-01-30")
+    assert FAILURES == [], "weekends are normal here"
+    _insert(project, 30, 60, 60)
+    project.run(execution_time="2024-01-31")
+    return project
+
+
+WEEKLY = "seasonality := 'day_of_week', training_days := 4, min_buckets := 3"
+
+
+@pytest.mark.parametrize("weekly", [False, True])
+def test_dimension_anomaly_day_of_week(tmp_path: Path, weekly: bool) -> None:
+    audit = "dimension_anomaly(dimension := 1, time_column := ds, source := obs.daily"
+    project = _weekly_values(tmp_path, audit + (f", {WEEKLY})" if weekly else ")"))
+    assert _flagged_segments(project) == ([("2024-01-30", "1", 60)] if weekly else [])
+    if weekly:
+        _assert_round_trip(project, FAILURES[0][2])
+
+
+@pytest.mark.parametrize("weekly", [False, True])
+def test_column_anomaly_day_of_week(tmp_path: Path, weekly: bool) -> None:
+    audit = "column_anomaly(column := id, metric := mean, time_column := ds, source := obs.daily"
+    project = _weekly_values(tmp_path, audit + (f", {WEEKLY})" if weekly else ")"))
+    assert _flagged_days(project, "column_anomaly") == (["2024-01-30"] if weekly else [])
+    if weekly:
+        _assert_round_trip(project, FAILURES[0][2])

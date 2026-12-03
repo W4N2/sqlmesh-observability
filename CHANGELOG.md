@@ -27,10 +27,27 @@ not in a SQLMesh release yet. The pre-releases below are tested against SQLMesh 
   daily run. See [Performance](https://w4n2.github.io/sqlmesh-observability/performance/). The log upgrades itself on the next
   write.
 
+- **Changes under 1% are no longer flagged** by the anomaly audits and monitors:
+  `spike_failure_percent_threshold` and `drop_failure_percent_threshold` now default to `1`
+  instead of off. A table that rarely changes size was flagged each time it gained a row. Set
+  them to `NULL` (audits) or `None` (monitors) for the old behavior.
+- **Open issues are what the latest check found.** An audit's failure stays open until a later
+  plan or run checks that audit again, instead of for as long as its interval's own latest result
+  is a failure. Incremental models never re-check old days, so every failure used to stay open,
+  and the model stayed "warning", for good.
+
 ### Added
 
+- `seasonality := day_of_week` for `volume_anomaly`, `column_anomaly`, and `dimension_anomaly`,
+  and `"seasonality": "day_of_week"` for the `volume` and `freshness` monitors: compare a day
+  only with the same weekday. For tables with a weekly pattern. See
+  [Weekly patterns](https://w4n2.github.io/sqlmesh-observability/audits/#weekly-patterns).
+- `min_rows` for `dimension_anomaly`: skip values averaging fewer rows a day than this.
 - `scripts/benchmark.py`: builds a generated project of any size and measures what the package
   adds to plans and runs, on DuckDB or MotherDuck.
+- `scripts/replay.py`: replays 14 months of real public data (NYC 311 requests and Hacker News,
+  from MotherDuck's sample data) one day at a time and reports how often each audit and monitor
+  fires.
 
 ### Fixed
 
@@ -39,6 +56,13 @@ not in a SQLMesh release yet. The pre-releases below are tested against SQLMesh 
   SQLMesh's own queries. On these engines a plan or run now waits until the write finishes.
 - The schema monitor recorded only one of several models whose queries and settings were
   identical, because their snapshot identifiers are the same.
+- **Outages stopped being flagged after a day or two.** The empty days of a source that stopped
+  became the history they were compared with. `volume_anomaly` now flags a day with no rows while
+  enough of its history is from before the gap (the first 8 days with the defaults), and the
+  `volume` and `freshness` monitors keep flagging a table that stays empty or stale until it
+  recovers.
+- The expected range shown for a count, lag, or null rate could go below 0 (or a null rate above
+  1).
 
 ## [0.1.0a8] - 2026-12-02
 

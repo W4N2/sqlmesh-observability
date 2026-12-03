@@ -980,6 +980,27 @@ def audit_key(record: AuditRecord) -> t.Tuple[str, str, t.Optional[str], t.Optio
     return (record.model_name, record.audit_name, record.args_json, record.interval_start)
 
 
+def _current(latest: t.Iterable[AuditRecord]) -> t.List[AuditRecord]:
+    """The results of the latest invocation that checked each audit use.
+
+    An incremental model never re-checks an old interval, so judging each interval by its own
+    latest result would keep a failure from months ago open forever. A use's status is the one its
+    most recent check gave: every interval that invocation checked, and nothing older.
+    """
+    records = list(latest)
+    newest: t.Dict[t.Tuple[str, str, t.Optional[str]], t.Tuple[str, str]] = {}
+    for record in records:
+        use = (record.model_name, record.audit_name, record.args_json)
+        when = (record.started_at or "", record.invocation_id)
+        newest[use] = max(newest.get(use, when), when)
+    return [
+        r
+        for r in records
+        if (r.started_at or "", r.invocation_id)
+        == newest[(r.model_name, r.audit_name, r.args_json)]
+    ]
+
+
 def _is_warning(record: AuditRecord) -> bool:
     return record.status == "fail" and not record.blocking
 
@@ -1054,7 +1075,7 @@ def _build_report_data(
             ):
                 latest_by_key[dedup_key] = audit
 
-        latest_audits = list(latest_by_key.values())
+        latest_audits = _current(latest_by_key.values())
         passing_audit_count += sum(1 for a in latest_audits if a.status == "pass")
         failing_blocking = tuple(
             sorted(

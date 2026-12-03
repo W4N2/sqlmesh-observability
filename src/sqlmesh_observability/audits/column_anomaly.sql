@@ -14,7 +14,7 @@
   column         the column to watch
   metric         null_rate (share of rows where column is null, 0 to 1) or mean (average of the
                  non-null values)
-  time_column, source, training_days, min_buckets, threshold,
+  time_column, source, training_days, seasonality, min_buckets, threshold,
   spike_failure_percent_threshold, drop_failure_percent_threshold
                  as in volume_anomaly, with the same defaults
 
@@ -27,34 +27,37 @@ AUDIT (
   blocking false,
   defaults (
     training_days = 14,
+    seasonality = NULL,
     min_buckets = 7,
     threshold = 3,
-    spike_failure_percent_threshold = NULL,
-    drop_failure_percent_threshold = NULL
+    spike_failure_percent_threshold = 1,
+    drop_failure_percent_threshold = 1
   )
 );
 
 WITH spine AS (
-  SELECT bucket
-  FROM (@obs_day_spine(@start_ds, @end_ds, @training_days)) AS days
+  SELECT bucket, slot
+  FROM (@obs_day_spine(@start_ds, @end_ds, @training_days, @seasonality)) AS days
 ), daily AS (
   SELECT CAST(@time_column AS DATE) AS bucket, @obs_column_metric(@column, @metric) AS metric_value
   FROM @source
-  WHERE CAST(@time_column AS DATE) BETWEEN @obs_days_before(@start_ds, @training_days)
+  WHERE CAST(@time_column AS DATE) BETWEEN @obs_training_start(@start_ds, @training_days, @seasonality)
     AND CAST(@end_ds AS DATE)
   GROUP BY CAST(@time_column AS DATE)
 ), series AS (
-  SELECT spine.bucket, daily.metric_value
+  SELECT spine.bucket, spine.slot, daily.metric_value
   FROM spine
   LEFT JOIN daily
     ON spine.bucket = daily.bucket
 ), training AS (
   SELECT
+    series.slot,
     COUNT(series.metric_value) AS training_buckets,
     AVG(series.metric_value) AS mean_value,
     COALESCE(STDDEV_SAMP(series.metric_value), 0) AS stddev_value
   FROM series
   WHERE series.bucket < CAST(@start_ds AS DATE)
+  GROUP BY series.slot
 )
 SELECT
   series.bucket,
@@ -64,7 +67,8 @@ SELECT
   (series.metric_value - training.mean_value) / NULLIF(training.stddev_value, 0) AS z_score,
   training.training_buckets
 FROM series
-CROSS JOIN training
+INNER JOIN training
+  ON series.slot = training.slot
 WHERE series.bucket >= CAST(@start_ds AS DATE)
   AND NOT series.metric_value IS NULL
   AND training.training_buckets >= @min_buckets

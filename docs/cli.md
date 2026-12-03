@@ -42,8 +42,11 @@ Run a plan or run with install() in config.py first, or point --gateway and --sc
 sqlmesh-observe status [MODEL] [shared options] [--fail-on blocking|any|never] [--json]
 ```
 
-Without a model, it shows model counts, the last plan or run, and every open issue. Repeats of
-one audit or metric over several intervals are collapsed into one row:
+Without a model, it shows model counts, the last plan or run, and every open issue. An audit's
+issue is open if it failed in the latest plan or run that checked that audit; an older failure
+stays in the history and the report, but is no longer open. A metric's issue is open if its
+latest point is an anomaly. Repeats of one audit or metric over several intervals are collapsed
+into one row:
 
 ```text
 prod · gateway local · schema observability · 3 models · read in 0.3s

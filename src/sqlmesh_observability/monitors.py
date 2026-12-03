@@ -11,7 +11,7 @@ import datetime
 import logging
 import math
 import typing as t
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from sqlglot import exp
 
@@ -36,7 +36,11 @@ _SCORE_KEYS = (
     "threshold",
     "spike_failure_percent_threshold",
     "drop_failure_percent_threshold",
+    "seasonality",
 )
+# Settings where None is a value (turn the check off), not "use the default".
+_NULLABLE_SCORE_KEYS = ("spike_failure_percent_threshold", "drop_failure_percent_threshold")
+SEASONALITIES = ("day_of_week",)
 
 
 # --- Settings -------------------------------------------------------------------------------------
@@ -46,11 +50,18 @@ _SCORE_KEYS = (
 class ScoreSettings:
     """The ``volume_anomaly`` audit's rule, applied to a metric series at read time."""
 
-    training_days: int = 14
+    training_days: int = 14  # with day_of_week seasonality: weeks
     min_buckets: int = 7
     threshold: float = 3.0
-    spike_failure_percent_threshold: t.Optional[float] = None
-    drop_failure_percent_threshold: t.Optional[float] = None
+    # Changes smaller than 1% of the mean are never flagged, so a table that rarely changes size
+    # is not flagged each time it does. None flags any change.
+    spike_failure_percent_threshold: t.Optional[float] = 1.0
+    drop_failure_percent_threshold: t.Optional[float] = 1.0
+    # None, or "day_of_week": compare only with the same weekday, over training_days weeks.
+    seasonality: t.Optional[str] = None
+    # Set by MonitorSettings.score_for, not by users: which "still broken" state keeps a flag on.
+    # "empty": a row count that stays 0. "stale": a freshness lag that keeps growing.
+    persist: t.Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -96,10 +107,11 @@ class MonitorSettings:
         return tuple(found)
 
     def score_for(self, metric_name: str) -> ScoreSettings:
-        if metric_name == ROW_COUNT and self.volume is not None:
-            return self.volume
-        if metric_name == FRESHNESS_LAG and self.freshness is not None:
-            return self.freshness.score
+        if metric_name == ROW_COUNT:
+            return replace(self.volume or ScoreSettings(), persist="empty")
+        if metric_name == FRESHNESS_LAG:
+            score = self.freshness.score if self.freshness is not None else ScoreSettings()
+            return replace(score, persist="stale")
         return ScoreSettings()
 
 
@@ -113,8 +125,15 @@ def _name_parts(name: str) -> t.Tuple[str, ...]:
 def _score_settings(options: t.Mapping[str, t.Any], monitor: str) -> ScoreSettings:
     values: t.Dict[str, t.Any] = {}
     for key in _SCORE_KEYS:
-        if options.get(key) is not None:
+        if options.get(key) is not None or (key in _NULLABLE_SCORE_KEYS and key in options):
             values[key] = options[key]
+    if values.get("seasonality") not in (None, *SEASONALITIES):
+        logger.warning(
+            "sqlmesh-observability: unknown seasonality %r for %s monitor; use one of %s",
+            values.pop("seasonality"),
+            monitor,
+            ", ".join(SEASONALITIES),
+        )
     try:
         return ScoreSettings(**values)
     except TypeError:
@@ -690,6 +709,16 @@ def _flagged(value: float, mean: float, stddev: float, settings: ScoreSettings) 
     return drop is None or value < (1 - drop / 100.0) * mean
 
 
+def _still_broken(value: t.Optional[float], previous: ScoredPoint, settings: ScoreSettings) -> bool:
+    if value is None or previous.value is None:
+        return False
+    if settings.persist == "empty":
+        return value == 0
+    if settings.persist == "stale":
+        return value > previous.value and previous.mean is not None and value > previous.mean
+    return False
+
+
 def score_series(
     points: t.Sequence[t.Tuple[datetime.datetime, t.Optional[float]]],
     settings: ScoreSettings,
@@ -699,14 +728,30 @@ def score_series(
     ``points`` must be sorted by time with one value per interval. Same rule as ``volume_anomaly``:
     sample standard deviation, ``|value - mean| > threshold * stddev``, and the optional
     ignore-small-changes percent thresholds, each only in its own direction.
+
+    With ``settings.persist``, a flag stays on while the table is still broken in the same way:
+    still empty, or still stale (its lag grew since the last point, so nothing new arrived). Such a
+    point is shown against the baseline from before the problem started. Without this, an outage
+    becomes its own history and stops being flagged within days.
     """
     scored: t.List[ScoredPoint] = []
-    window = datetime.timedelta(days=settings.training_days)
+    weekly = settings.seasonality == "day_of_week"
+    window = datetime.timedelta(days=settings.training_days * (7 if weekly else 1))
     for index, (when, value) in enumerate(points):
-        training = [v for ts, v in points[:index] if v is not None and when - window <= ts < when]
+        training = [
+            v
+            for ts, v in points[:index]
+            if v is not None
+            and when - window <= ts < when
+            and (not weekly or (when - ts).days % 7 == 0)
+        ]
         n = len(training)
         mean = stddev = None
         anomaly = False
+        previous = scored[-1] if scored else None
+        if previous is not None and previous.anomaly and _still_broken(value, previous, settings):
+            scored.append(replace(previous, interval_start=when, value=value))
+            continue
         if n >= max(settings.min_buckets, 2):
             mean = sum(training) / n
             stddev = math.sqrt(sum((x - mean) ** 2 for x in training) / (n - 1))

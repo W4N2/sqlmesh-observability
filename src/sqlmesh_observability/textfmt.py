@@ -36,10 +36,28 @@ def number(value: t.Optional[float]) -> str:
     return f"{value:,.2f}"
 
 
-def expected_range(mean: t.Optional[float], stddev: t.Optional[float], k: float) -> str:
+def expected_bounds(
+    mean: float, stddev: float, k: float, metric_name: t.Optional[str] = None
+) -> t.Tuple[float, float]:
+    """``mean ± k * stddev``, kept within what the metric can be: counts, lags, and rates are never
+    negative, and a rate is never above 1. A column ``mean`` can be anything."""
+    lo, hi = mean - k * stddev, mean + k * stddev
+    if metric_name is not None and metric_name != "mean":
+        lo = max(lo, 0.0)
+    if metric_name == "null_rate":
+        hi = min(hi, 1.0)
+    return lo, hi
+
+
+def expected_range(
+    mean: t.Optional[float],
+    stddev: t.Optional[float],
+    k: float,
+    metric_name: t.Optional[str] = None,
+) -> str:
     if mean is None or stddev is None:
         return "-"
-    lo, hi = mean - k * stddev, mean + k * stddev
+    lo, hi = expected_bounds(mean, stddev, k, metric_name)
     if abs(hi - lo) < 1e-12:
         return number(mean)
     return f"{number(lo)} – {number(hi)}"

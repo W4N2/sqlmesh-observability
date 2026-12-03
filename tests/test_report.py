@@ -836,3 +836,62 @@ def test_state_metadata_survives_a_fresh_process(project: Path, probe: Probe) ->
         timeout=120,
     )
     assert result.stdout.strip() == "[('ops', 2)]", result.stderr[-2000:]
+
+
+def _daily_audit(day: int, status: str, invocation: str, blocking: bool = False) -> t.Any:
+    from sqlmesh_observability.reader import AuditRecord
+
+    return AuditRecord(
+        invocation_id=invocation,
+        model_name='obs."events"',
+        snapshot_id="snap-1",
+        version="v1",
+        physical_table="obs__events__v1",
+        environment="prod",
+        audit_name="volume_anomaly",
+        args_json="{}",
+        interval_start=f"2024-01-{day:02d} 00:00:00",
+        interval_end=f"2024-01-{day + 1:02d} 00:00:00",
+        status=status,
+        violation_count=1 if status == "fail" else 0,
+        blocking=blocking,
+        query_sql=None,
+        error_message=None,
+        started_at=STARTS[invocation],
+    )
+
+
+STARTS = {f"run-{n}": f"2024-01-{n + 1:02d} 00:00:00" for n in range(1, 4)}
+STARTS["backfill"] = "2024-01-05 00:00:00"
+
+
+def test_old_interval_failures_close_once_a_later_run_passes() -> None:
+    """An incremental model never re-checks old days, so their failures must not stay open."""
+    from sqlmesh_observability.reader import _build_report_data
+
+    records = [
+        _daily_audit(1, "pass", "run-1"),
+        _daily_audit(2, "fail", "run-2"),
+        _daily_audit(3, "pass", "run-3"),
+    ]
+    data = _build_report_data(records, None, "prod", SCHEMA, "local")
+    (model,) = data.models
+    assert model.warning_audits == ()
+    assert data.warning_model_count == 0
+    assert data.passing_audit_count == 1  # the latest check only, not every day of history
+    assert [a.status for a in model.audits if a.status == "fail"] == ["fail"]  # history kept
+
+
+def test_failures_in_the_latest_run_that_checked_an_audit_stay_open() -> None:
+    from sqlmesh_observability.reader import _build_report_data
+
+    records = [
+        _daily_audit(1, "pass", "run-1"),
+        _daily_audit(2, "fail", "backfill"),
+        _daily_audit(3, "pass", "backfill"),
+        _daily_audit(4, "fail", "backfill", blocking=True),
+    ]
+    data = _build_report_data(records, None, "prod", SCHEMA, "local")
+    (model,) = data.models
+    assert [a.interval_start[:10] for a in model.warning_audits] == ["2024-01-02"]
+    assert [a.interval_start[:10] for a in model.failing_blocking_audits] == ["2024-01-04"]

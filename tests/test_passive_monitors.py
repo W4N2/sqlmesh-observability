@@ -366,11 +366,14 @@ def test_small_changes_ignored_with_percent_threshold() -> None:
     from sqlmesh_observability.monitors import ScoreSettings, score_series
 
     values = [1000.0] * 14 + [1001.0]
-    assert score_series(_days(values), ScoreSettings())[-1].anomaly is True
+    exact = ScoreSettings(spike_failure_percent_threshold=None, drop_failure_percent_threshold=None)
+    assert score_series(_days(values), exact)[-1].anomaly is True
+    assert score_series(_days(values), ScoreSettings())[-1].anomaly is False  # under 1%
+    assert score_series(_days([1000.0] * 14 + [1011.0]), ScoreSettings())[-1].anomaly is True
     tolerant = ScoreSettings(spike_failure_percent_threshold=10)
     assert score_series(_days(values), tolerant)[-1].anomaly is False
     # The spike threshold does not apply to drops.
-    dropped = [1000.0] * 14 + [999.0]
+    dropped = [1000.0] * 14 + [989.0]
     assert score_series(_days(dropped), tolerant)[-1].anomaly is True
 
 
@@ -644,3 +647,67 @@ def test_schema_rows_are_replaced_in_few_statements(
     assert len(deletes) == 2, "one for schema_columns, one for schema_changes"
     assert len(_rows(context, "schema_columns", "DISTINCT model_name")) == 9
     context.close()
+
+
+def test_an_empty_table_stays_flagged_until_rows_return() -> None:
+    """A source that stops: the zeros must not become the new normal (replay finding)."""
+    from sqlmesh_observability.monitors import ROW_COUNT, MonitorSettings, score_series
+
+    settings = MonitorSettings().score_for(ROW_COUNT)
+    values = [100.0, 104.0, 98.0, 101.0, 97.0, 103.0, 99.0, 102.0] * 2 + [0.0] * 30 + [100.0]
+    scored = score_series(_days(values), settings)
+    assert all(p.anomaly for p in scored[16:46])
+    assert scored[46].anomaly is True  # back to normal, against a baseline of zeros
+    # The expected range shown for a persisting point is the baseline from before it started.
+    assert scored[40].mean == scored[16].mean
+
+
+def test_a_stale_table_stays_flagged_while_its_lag_grows() -> None:
+    from sqlmesh_observability.monitors import FRESHNESS_LAG, MonitorSettings, score_series
+
+    settings = MonitorSettings().score_for(FRESHNESS_LAG)
+    day = 86400.0
+    values = [day, day * 1.1, day * 0.9] * 5 + [day * n for n in range(2, 40)]
+    scored = score_series(_days(values), settings)
+    assert all(p.anomaly for p in scored[15:])
+
+
+def test_a_level_shift_is_not_flagged_forever() -> None:
+    """Persistence is only for empty and stale tables; other changes become the new normal."""
+    from sqlmesh_observability.monitors import ROW_COUNT, MonitorSettings, score_series
+
+    settings = MonitorSettings().score_for(ROW_COUNT)
+    values = [100.0, 104.0, 98.0, 101.0, 97.0, 103.0, 99.0, 102.0] * 2 + [
+        300.0,
+        304.0,
+        298.0,
+        301.0,
+    ] * 10
+    scored = score_series(_days(values), settings)
+    assert scored[16].anomaly is True
+    assert scored[-1].anomaly is False
+
+
+def test_expected_range_does_not_go_below_zero_for_counts_and_rates() -> None:
+    from sqlmesh_observability.textfmt import expected_range
+
+    assert expected_range(0.2, 0.1, 3, "null_rate") == "0 – 0.500"
+    assert expected_range(0.8, 0.1, 3, "null_rate") == "0.500 – 1"
+    assert expected_range(10.0, 5.0, 3, "row_count") == "0 – 25"
+    assert expected_range(10.0, 5.0, 3, "mean") == "-5 – 25"
+
+
+def test_day_of_week_seasonality_compares_with_the_same_weekday() -> None:
+    from sqlmesh_observability.monitors import ScoreSettings, normalize_monitors, score_series
+
+    week = [100.0, 102.0, 98.0, 101.0, 99.0, 50.0, 52.0]  # 2024-01-01 is a Monday
+    values = week * 8 + [60.0]  # a Monday at 60
+    assert score_series(_days(values), ScoreSettings())[-1].anomaly is False
+    weekly = ScoreSettings(seasonality="day_of_week", training_days=8)
+    scored = score_series(_days(values), weekly)
+    assert scored[-1].anomaly is True
+    assert scored[-1].training_points == 8
+    assert not any(p.anomaly for p in scored[:-1])  # weekends are normal against weekends
+
+    settings = normalize_monitors({"volume": {"seasonality": "day_of_week"}})
+    assert settings.volume is not None and settings.volume.seasonality == "day_of_week"

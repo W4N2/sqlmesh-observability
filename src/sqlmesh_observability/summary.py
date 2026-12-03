@@ -66,7 +66,7 @@ def _anomaly_alerts(model: "ModelReport") -> t.List[Alert]:
         if not series.points or not series.points[-1].anomaly:
             continue
         point = series.points[-1]
-        expected = expected_range(point.mean, point.stddev, series.threshold)
+        expected = expected_range(point.mean, point.stddev, series.threshold, series.metric_name)
         found.append(
             Alert(
                 kind="anomaly",
@@ -225,7 +225,11 @@ def detail(model: "ModelReport", runs: int = 10, points: int = 30) -> ModelDetai
             MetricLine(
                 metric=_metric_signal(series),
                 latest=last.value if last else None,
-                expected=expected_range(last.mean, last.stddev, series.threshold) if last else "-",
+                expected=expected_range(
+                    last.mean, last.stddev, series.threshold, series.metric_name
+                )
+                if last
+                else "-",
                 anomaly=bool(last and last.anomaly),
                 interval=(last.interval_start[:10] if last else None),
                 values=tuple(p.value for p in series.points[-points:]),

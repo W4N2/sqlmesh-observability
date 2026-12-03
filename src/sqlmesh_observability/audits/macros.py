@@ -47,22 +47,70 @@ def obs_days_before(evaluator: t.Any, day: t.Any, days: t.Any) -> exp.Expression
     return _obs_date_literal(_obs_date(day) - datetime.timedelta(days=_obs_int(days)))
 
 
+OBS_SEASONALITIES = ("day_of_week",)
+
+
+def _obs_seasonality(value: t.Any) -> t.Optional[str]:
+    """``NULL`` (the default) or ``day_of_week``, given as a string or a bare word."""
+    if value is None or isinstance(value, exp.Null):
+        return None
+    name = _obs_text(value).strip().lower()
+    if name in ("", "null", "none"):
+        return None
+    if name not in OBS_SEASONALITIES:
+        raise ValueError(
+            f"unknown seasonality {name!r}; use NULL or one of {', '.join(OBS_SEASONALITIES)}"
+        )
+    return name
+
+
+def _obs_lookback(training_days: t.Any, seasonality: t.Any) -> datetime.timedelta:
+    """How far back history goes: ``training_days`` days, or as many weeks with day_of_week."""
+    days = _obs_int(training_days)
+    return datetime.timedelta(days=days * 7 if _obs_seasonality(seasonality) else days)
+
+
+@macro()
+def obs_training_start(
+    evaluator: t.Any, start_ds: t.Any, training_days: t.Any, seasonality: t.Any = None
+) -> exp.Expression:
+    """First day of history, as a ``CAST('…' AS DATE)`` literal."""
+    return _obs_date_literal(_obs_date(start_ds) - _obs_lookback(training_days, seasonality))
+
+
 @macro()
 def obs_day_spine(
-    evaluator: t.Any, start_ds: t.Any, end_ds: t.Any, training_days: t.Any
+    evaluator: t.Any,
+    start_ds: t.Any,
+    end_ds: t.Any,
+    training_days: t.Any,
+    seasonality: t.Any = None,
 ) -> exp.Query:
-    """One row per day, column ``bucket``, from ``start_ds - training_days`` to ``end_ds``."""
-    first = _obs_date(start_ds) - datetime.timedelta(days=_obs_int(training_days))
-    last = _obs_date(end_ds)
+    """One row per day: ``bucket``, and ``slot``, the group a day is compared within.
+
+    Without seasonality every day is in slot 0, from ``start_ds - training_days`` to ``end_ds``.
+    With ``day_of_week`` the slot is the weekday, and the spine holds the processed days plus the
+    same weekdays in the ``training_days`` weeks before ``start_ds``.
+    """
+    start, last = _obs_date(start_ds), _obs_date(end_ds)
+    weekly = _obs_seasonality(seasonality) is not None
+    first = start - _obs_lookback(training_days, seasonality)
     count = (last - first).days + 1
     if count < 1 or count > OBS_MAX_SPINE_DAYS:
         raise ValueError(
             f"obs_day_spine: {count} days from {first} to {last}; "
             f"expected 1..{OBS_MAX_SPINE_DAYS}. Use a smaller batch_size or training_days."
         )
+    days = [first + datetime.timedelta(days=offset) for offset in range(count)]
+    if weekly:
+        processed = {day.weekday() for day in days if day >= start}
+        days = [day for day in days if day >= start or day.weekday() in processed]
     selects: t.List[exp.Query] = [
-        exp.select(_obs_date_literal(first + datetime.timedelta(days=offset)).as_("bucket"))
-        for offset in range(count)
+        exp.select(
+            _obs_date_literal(day).as_("bucket"),
+            exp.Literal.number(day.weekday() if weekly else 0).as_("slot"),
+        )
+        for day in days
     ]
     return functools.reduce(lambda left, right: exp.union(left, right, distinct=False), selects)
 

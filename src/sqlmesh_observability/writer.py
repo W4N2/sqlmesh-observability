@@ -544,7 +544,7 @@ class Writer:
             label = metric + (f"({column})" if column else "")
             for point in scored:
                 if point.anomaly and point.interval_start in fresh[key]:
-                    expected = expected_range(point.mean, point.stddev, settings.threshold)
+                    expected = expected_range(point.mean, point.stddev, settings.threshold, metric)
                     news.append(
                         News(
                             kind="anomaly",

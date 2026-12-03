@@ -359,6 +359,14 @@
     });
   }
 
+  // mean ± k·sd, kept within what the metric can be (as textfmt.expected_bounds does).
+  function bounds(mean, sd, k, metric) {
+    var lo = mean - k * sd, hi = mean + k * sd;
+    if (metric && metric !== "mean") lo = Math.max(lo, 0);
+    if (metric === "null_rate") hi = Math.min(hi, 1);
+    return [lo, hi];
+  }
+
   function lineChart(host, s, o) {
     // s: {dates, values, means?, sds?, flags?, k?}; o: {label, unit, yFmt, fmt, height}
     o = o || {};
@@ -367,7 +375,7 @@
     var lo = [], hi = [];
     for (var i = 0; i < n; i++) {
       var mean = s.means ? s.means[i] : null, sd = s.sds ? s.sds[i] : null;
-      if (mean != null && sd != null) { lo.push(mean - s.k * sd); hi.push(mean + s.k * sd); }
+      if (mean != null && sd != null) { var b = bounds(mean, sd, s.k, s.metric); lo.push(b[0]); hi.push(b[1]); }
       else { lo.push(null); hi.push(null); }
     }
     var ys = s.values.concat(lo, hi).filter(function (v) { return v != null; });
@@ -548,7 +556,8 @@
     }, function () {
       return s.values.map(function (v, i) {
         var mean = s.means[i], sd = s.sds[i];
-        var exp = mean != null && sd != null ? esc(num(mean - s.k * sd)) + " – " + esc(num(mean + s.k * sd)) : "-";
+        var b = mean != null && sd != null ? bounds(mean, sd, s.k, s.metric) : null;
+        var exp = b ? esc(num(b[0])) + " – " + esc(num(b[1])) : "-";
         return [esc(D.dates[s.dates[i]]), esc(num(v)), exp, s.flags[i] & 1 ? '<span class="pill warn">anomaly</span>' : ""];
       }).reverse();
     }, ["Interval", "Value", "Expected", ""], statHtml);

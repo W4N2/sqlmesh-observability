@@ -55,7 +55,7 @@ import logging
 import typing as t
 
 from sqlmesh_observability.reader import audit_key
-from sqlmesh_observability.textfmt import args_text
+from sqlmesh_observability.textfmt import args_text, expected_bounds
 
 if t.TYPE_CHECKING:
     from sqlmesh_observability.reader import (
@@ -353,7 +353,7 @@ def build_payload(data: "ReportData", history: int = DEFAULT_HISTORY) -> t.Dict[
         )
         lo = hi = None
         if point.mean is not None and point.stddev is not None:
-            lo, hi = point.mean - threshold * point.stddev, point.mean + threshold * point.stddev
+            lo, hi = expected_bounds(point.mean, point.stddev, threshold, anomaly.metric_name)
         issues.append(
             {
                 "kind": "anomaly",

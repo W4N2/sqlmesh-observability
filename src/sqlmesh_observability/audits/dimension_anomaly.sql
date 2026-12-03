@@ -12,7 +12,10 @@
   time_column     column whose date defines the daily bucket
   source          the audited model itself, as for volume_anomaly
   max_dimensions  score only this many values: those with the most rows in the window (default 100)
-  training_days, min_buckets, threshold, spike_failure_percent_threshold,
+  min_rows        skip values averaging fewer rows a day than this over the training days
+                  (default 0). Rare values swing by large factors from one day to the next, so a
+                  value with a handful of rows a day is flagged often; set this to ignore them.
+  training_days, seasonality, min_buckets, threshold, spike_failure_percent_threshold,
   drop_failure_percent_threshold
                   as for volume_anomaly, applied to each value's own daily counts
 
@@ -25,17 +28,19 @@ AUDIT (
   blocking false,
   defaults (
     max_dimensions = 100,
+    min_rows = 0,
     training_days = 14,
+    seasonality = NULL,
     min_buckets = 7,
     threshold = 3,
-    spike_failure_percent_threshold = NULL,
-    drop_failure_percent_threshold = NULL
+    spike_failure_percent_threshold = 1,
+    drop_failure_percent_threshold = 1
   )
 );
 
 WITH spine AS (
-  SELECT bucket
-  FROM (@obs_day_spine(@start_ds, @end_ds, @training_days)) AS days
+  SELECT bucket, slot
+  FROM (@obs_day_spine(@start_ds, @end_ds, @training_days, @seasonality)) AS days
 ), history AS (
   SELECT MIN(CAST(@time_column AS DATE)) AS first_bucket
   FROM @source
@@ -45,7 +50,7 @@ WITH spine AS (
     COALESCE(CAST(@dimension AS VARCHAR), '(null)') AS dimension_value,
     COUNT(*) AS row_count
   FROM @source
-  WHERE CAST(@time_column AS DATE) BETWEEN @obs_days_before(@start_ds, @training_days)
+  WHERE CAST(@time_column AS DATE) BETWEEN @obs_training_start(@start_ds, @training_days, @seasonality)
     AND CAST(@end_ds AS DATE)
   GROUP BY CAST(@time_column AS DATE), COALESCE(CAST(@dimension AS VARCHAR), '(null)')
 ), ranked AS (
@@ -61,6 +66,7 @@ WITH spine AS (
 ), series AS (
   SELECT
     spine.bucket,
+    spine.slot,
     dimensions.dimension_value,
     COALESCE(counts.row_count, 0) AS row_count
   FROM spine
@@ -70,6 +76,7 @@ WITH spine AS (
 ), training AS (
   SELECT
     series.dimension_value,
+    series.slot,
     COUNT(*) AS training_buckets,
     AVG(series.row_count) AS mean_row_count,
     COALESCE(STDDEV_SAMP(series.row_count), 0) AS stddev_row_count
@@ -77,7 +84,7 @@ WITH spine AS (
   CROSS JOIN history
   WHERE series.bucket < CAST(@start_ds AS DATE)
     AND series.bucket >= history.first_bucket
-  GROUP BY series.dimension_value
+  GROUP BY series.dimension_value, series.slot
 )
 SELECT
   series.bucket,
@@ -89,9 +96,10 @@ SELECT
   training.training_buckets
 FROM series
 INNER JOIN training
-  ON series.dimension_value = training.dimension_value
+  ON series.dimension_value = training.dimension_value AND series.slot = training.slot
 WHERE series.bucket >= CAST(@start_ds AS DATE)
   AND training.training_buckets >= @min_buckets
+  AND training.mean_row_count >= @min_rows
   AND ABS(series.row_count - training.mean_row_count) > @threshold * training.stddev_row_count
   AND (
     (

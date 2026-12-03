@@ -185,7 +185,7 @@ def candidates(data: "ReportData") -> t.List[Alert]:
             for point in series.points:
                 if not point.anomaly or not point.invocation_id:
                     continue
-                expected = _expected(point.mean, point.stddev, series.threshold)
+                expected = _expected(point.mean, point.stddev, series.threshold, series.metric_name)
                 found.append(
                     Alert(
                         kind="anomaly",
