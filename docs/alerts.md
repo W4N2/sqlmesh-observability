@@ -25,26 +25,10 @@ sqlmesh-observe monitor            # e.g. every 10 minutes from cron or your orc
 ```
 
 Each owner gets one message: a header with the count, a line with the owner, environment, and
-report link, then one block per issue:
+report link, then one block per issue with its status, interval, result, and the audit's
+arguments:
 
-```text
-2 new issues in prod · sales
-Owner: sales  |  Environment: prod  |  Open the report
-
-┃ not_null failed on db.analytics.payments
-┃ Status                      Intervals
-┃ Blocking failure            2024-01-14 → 2024-01-16 (3)
-┃ Result
-┃ 6 rows
-┃ Arguments
-┃   columns := (payment_id, customer_id)
-
-┃ row_count anomaly on db.analytics.order_items
-┃ Status                      Interval
-┃ Anomaly                     2024-01-16
-┃ Value
-┃ 1,204 (expected 3,850 – 4,410)
-```
+![A Slack alert from sqlmesh-observe monitor: a blocking not_null failure over three days and a non-blocking dimension_anomaly](images/slack-alert.png){ width="620" }
 
 The bar beside each issue is red for a blocking failure or an audit error, amber for a
 non-blocking failure, and purple for a metric anomaly. An audit error shows its error message. A
