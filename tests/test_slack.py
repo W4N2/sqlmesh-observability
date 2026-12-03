@@ -84,8 +84,16 @@ def _texts(blocks: t.List[t.Dict[str, t.Any]]) -> t.List[str]:
     for block in blocks:
         if "text" in block:
             found.append(block["text"]["text"])
+        found += [field["text"] for field in block.get("fields", [])]
         for element in block.get("elements", []):
             found.append(element.get("text", ""))
+    return found
+
+
+def _all_texts(payload: t.Dict[str, t.Any]) -> t.List[str]:
+    found = _texts(payload["blocks"])
+    for attachment in payload.get("attachments", []):
+        found += _texts(attachment["blocks"])
     return found
 
 
@@ -109,14 +117,25 @@ def test_webhook_posts_one_block_per_issue(slack: FakeSlack) -> None:
     ((request,),) = [slack.requests]
     payload = request["json"]
     assert payload["text"] == "2 new issues in prod for payments (3 intervals)"
-    header, *rest = payload["blocks"]
+    header, context = payload["blocks"]
     assert header["type"] == "header"
-    assert header["text"]["text"].endswith("2 new issues in prod · payments")
-    body = "\n".join(_texts(rest))
-    assert "db.shop.payments" in body and "`not_null(columns := (amount))`" in body
-    assert "2024-01-14 → 2024-01-15 (2 intervals)" in body and "2 rows" in body
-    assert "db.shop.orders" in body and "481 (expected 96 – 112)" in body
-    assert "<https://obs.example.com|Open the report>" in body
+    assert header["text"]["text"] == "2 new issues in prod · payments"
+    summary = "\n".join(_texts([context]))
+    assert "*Owner:* payments" in summary and "*Environment:* prod" in summary
+    assert "<https://obs.example.com|Open the report>" in summary
+
+    # One attachment per issue: a colored bar, a title, fields, and the arguments.
+    failure, anomaly = payload["attachments"]
+    assert failure["color"] != anomaly["color"]
+    text = "\n".join(_texts(failure["blocks"]))
+    assert "*not_null failed on db.shop.payments*" in text
+    assert "*Status*\nBlocking failure" in text
+    assert "*Intervals*\n2024-01-14 → 2024-01-15 (2)" in text
+    assert "*Result*\n2 rows" in text
+    assert "```columns := (amount)```" in text
+    text = "\n".join(_texts(anomaly["blocks"]))
+    assert "*row_count anomaly on db.shop.orders*" in text
+    assert "*Value*\n481 (expected 96 – 112)" in text and "```" not in text
 
 
 def test_a_failed_webhook_post_raises_without_the_url(slack: FakeSlack) -> None:
@@ -135,10 +154,16 @@ def test_long_groups_stay_within_slack_limits(slack: FakeSlack) -> None:
     alerts = [_alert(signal=f"check_{n}(x := {'y' * 4000})") for n in range(40)]
     _send(SlackAlerts(webhook_url=slack.url), alerts, owner="o" * 300)
 
-    blocks = slack.requests[0]["json"]["blocks"]
-    assert len(blocks) <= 50
+    payload = slack.requests[0]["json"]
+    blocks = payload["blocks"]
+    assert len(payload["attachments"]) == 15
+    assert all(len(a["blocks"]) <= 50 for a in payload["attachments"])
     assert len(blocks[0]["text"]["text"]) <= 150
-    assert all(len(text) <= 3000 for text in _texts(blocks))
+    assert all(len(text) <= 3000 for text in _all_texts(payload))
+    fields = [
+        f["text"] for a in payload["attachments"] for b in a["blocks"] for f in b.get("fields", [])
+    ]
+    assert fields and all(len(text) <= 2000 for text in fields)
     assert any("and 25 more issues" in text for text in _texts(blocks))
 
 
@@ -148,7 +173,7 @@ def test_text_is_escaped_for_slack(slack: FakeSlack) -> None:
     _send(
         SlackAlerts(webhook_url=slack.url), [_alert(signal="forall(criteria := (a < b & c > d))")]
     )
-    body = "\n".join(_texts(slack.requests[0]["json"]["blocks"]))
+    body = "\n".join(_all_texts(slack.requests[0]["json"]))
     assert "a &lt; b &amp; c &gt; d" in body and "a < b" not in body
 
 
@@ -198,3 +223,14 @@ def test_needs_exactly_one_way_to_post() -> None:
         SlackAlerts(webhook_url="https://hooks.slack.com/x", token="xoxb-test")
     with pytest.raises(ValueError):
         SlackAlerts(token="xoxb-test")  # no channel at all
+
+
+def test_arguments_are_listed_one_per_line() -> None:
+    from sqlmesh_observability.slack import _split_signal
+
+    assert _split_signal("not_null(columns := (a, b))") == ("not_null", ["columns := (a, b)"])
+    assert _split_signal(
+        "accepted_values(column := s, is_in := ('a, b', 'c'), blocking := false)"
+    ) == ("accepted_values", ["column := s", "is_in := ('a, b', 'c')", "blocking := false"])
+    assert _split_signal("row_count anomaly") == ("row_count anomaly", [])
+    assert _split_signal("null_rate(status) anomaly") == ("null_rate(status) anomaly", [])

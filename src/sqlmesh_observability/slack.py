@@ -19,17 +19,20 @@ from sqlmesh_observability.alerts import Alert, Issue, issues
 
 SLACK_API = "https://slack.com/api"
 
-# Slack's limits: 50 blocks a message, 150 characters in a header, 3,000 in a section.
-_MAX_BLOCKS = 50
+# Slack's limits: 150 characters in a header, 2,000 in a field, 3,000 in a section. Slack
+# recommends no more than 20 attachments, one per issue here.
+_MAX_ISSUES = 20
 _HEADER_LIMIT = 150
-_SECTION_LIMIT = 3000
-_SIGNAL_LIMIT = 500
+_FIELD_LIMIT = 1900
+_CODE_LIMIT = 2500
+_SIGNAL_LIMIT = 300
 
-_ICONS = {
-    "blocking failure": "🔴",
-    "audit error": "🔴",
-    "non-blocking failure": "🟡",
-    "anomaly": "📈",
+# The bar beside each issue: red stops a deploy, amber warns, purple is a metric anomaly.
+_COLORS = {
+    "blocking failure": "#E01E5A",
+    "audit error": "#E01E5A",
+    "non-blocking failure": "#ECB22E",
+    "anomaly": "#8B5CF6",
 }
 
 
@@ -72,7 +75,7 @@ class SlackAlerts:
         self.channel = channel
         self.channels = dict(channels or {})
         self.report_url = report_url
-        self.max_issues = max(1, min(max_issues, _MAX_BLOCKS - 4))
+        self.max_issues = max(1, min(max_issues, _MAX_ISSUES))
         self.timeout = timeout
         self._api_url = api_url.rstrip("/")
 
@@ -102,37 +105,43 @@ class SlackAlerts:
     def message(
         self, owner: t.Optional[str], alerts: t.Sequence[Alert], environment: str
     ) -> t.Dict[str, t.Any]:
-        """The Block Kit payload: a header, one section per issue, and a footer."""
+        """The payload: a header and a summary line, then one colored attachment per issue."""
         found = issues(alerts)
-        failing = any(issue.status in ("blocking failure", "audit error") for issue in found)
         noun = "issue" if len(found) == 1 else "issues"
-        whom = owner or "no owner"
-        header = f"{'🔴' if failing else '🟡'} {len(found)} new {noun} in {environment} · {whom}"
         text = f"{len(found)} new {noun} in {environment} " + (
             f"for {owner}" if owner else "with no owner"
         )
         if len(alerts) != len(found):
             text += f" ({len(alerts)} intervals)"
 
-        blocks: t.List[t.Dict[str, t.Any]] = [
-            {"type": "header", "text": {"type": "plain_text", "text": _cut(header, _HEADER_LIMIT)}}
+        summary = [
+            f"*Owner:* {_escape(owner) if owner else 'none'}",
+            f"*Environment:* {_escape(environment)}",
         ]
         shown = found[: self.max_issues]
-        blocks += [_issue_block(issue) for issue in shown]
-        footer = []
         if len(found) > len(shown):
             more = len(found) - len(shown)
-            footer.append(
-                f"…and {more} more {'issue' if more == 1 else 'issues'}. "
-                "Run `sqlmesh-observe status` to see them all."
+            summary.append(
+                f"…and {more} more {'issue' if more == 1 else 'issues'}: "
+                "run `sqlmesh-observe status` to see them all"
             )
         if self.report_url:
-            footer.append(f"<{self.report_url}|Open the report>")
-        footer.append(f"sqlmesh-observe monitor · {_escape(environment)}")
-        blocks.append(
-            {"type": "context", "elements": [{"type": "mrkdwn", "text": " · ".join(footer)}]}
-        )
-        return {"text": text, "blocks": blocks}
+            summary.append(f"<{self.report_url}|Open the report>")
+        header = f"{len(found)} new {noun} in {environment} · {owner or 'no owner'}"
+        return {
+            "text": text,
+            "blocks": [
+                {
+                    "type": "header",
+                    "text": {"type": "plain_text", "text": _cut(header, _HEADER_LIMIT)},
+                },
+                {
+                    "type": "context",
+                    "elements": [{"type": "mrkdwn", "text": "  |  ".join(summary)}],
+                },
+            ],
+            "attachments": [_issue_attachment(issue) for issue in shown],
+        }
 
     # --- Posting -------------------------------------------------------------------------------
 
@@ -177,14 +186,74 @@ class SlackAlerts:
             raise SlackError(f"could not reach Slack: {reason}") from None
 
 
-def _issue_block(issue: Issue) -> t.Dict[str, t.Any]:
+def _issue_attachment(issue: Issue) -> t.Dict[str, t.Any]:
+    """One issue: a colored bar, a title, two-column fields, and the audit's arguments."""
     model = _escape(issue.model_name.replace('"', ""))
-    signal = _escape(_cut(issue.signal, _SIGNAL_LIMIT))
-    details = [_escape(issue.when), _escape(issue.status)]
-    if issue.summary:
-        details.append(_escape(issue.summary))
-    text = f"{_ICONS.get(issue.status, '•')} *{model}*\n`{signal}`\n{' · '.join(details)}"
-    return {"type": "section", "text": {"type": "mrkdwn", "text": _cut(text, _SECTION_LIMIT)}}
+    name, args = _split_signal(issue.signal)
+    verb = {"audit error": "errored on", "anomaly": "on"}.get(issue.status, "failed on")
+    title = f"*{_escape(_cut(name, _SIGNAL_LIMIT))} {verb} {model}*"
+
+    fields = [("Status", issue.status.capitalize())]
+    if issue.intervals > 1 and issue.first != issue.last:
+        fields.append(("Intervals", f"{issue.first} → {issue.last} ({issue.intervals})"))
+    else:
+        fields.append(("Interval", issue.first or "-"))
+    if issue.status == "anomaly":
+        fields.append(("Value", issue.summary))
+    elif issue.status != "audit error" and issue.summary:
+        fields.append(("Result", issue.summary))
+
+    blocks: t.List[t.Dict[str, t.Any]] = [
+        {
+            "type": "section",
+            "text": {"type": "mrkdwn", "text": title},
+            "fields": [
+                {"type": "mrkdwn", "text": f"*{label}*\n{_escape(_cut(value, _FIELD_LIMIT))}"}
+                for label, value in fields
+            ],
+        }
+    ]
+    if issue.status == "audit error" and issue.detail:
+        blocks.append(_code_block("Error", issue.detail))
+    if args:
+        blocks.append(_code_block("Arguments", "\n".join(args)))
+    return {"color": _COLORS.get(issue.status, _COLORS["anomaly"]), "blocks": blocks}
+
+
+def _code_block(label: str, body: str) -> t.Dict[str, t.Any]:
+    code = _escape(_cut(body, _CODE_LIMIT))
+    return {"type": "section", "text": {"type": "mrkdwn", "text": f"*{label}*\n```{code}```"}}
+
+
+def _split_signal(signal: str) -> t.Tuple[str, t.List[str]]:
+    """``not_null(columns := (a, b))`` -> ``("not_null", ["columns := (a, b)"])``.
+
+    Splits the arguments on top-level commas only, outside parentheses and quotes. Anything that
+    is not ``name(args)``, such as ``row_count anomaly``, comes back whole.
+    """
+    name, opening, rest = signal.partition("(")
+    if not opening or not rest.endswith(")") or " " in name.strip():
+        return signal, []
+    args: t.List[str] = []
+    depth, quote = 0, ""
+    current: t.List[str] = []
+    for char in rest[:-1]:
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif char == "," and depth == 0:
+            args.append("".join(current).strip())
+            current = []
+            continue
+        current.append(char)
+    if "".join(current).strip():
+        args.append("".join(current).strip())
+    return name.strip(), args
 
 
 def _escape(text: str) -> str:

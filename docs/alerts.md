@@ -24,25 +24,32 @@ config = install(
 sqlmesh-observe monitor            # e.g. every 10 minutes from cron or your orchestrator
 ```
 
-Each owner's message lists their new issues, one per section:
+Each owner gets one message: a header with the count, a line with the owner, environment, and
+report link, then one block per issue:
 
 ```text
-🟡 2 new issues in prod · sales
+2 new issues in prod · sales
+Owner: sales  |  Environment: prod  |  Open the report
 
-🟡 db.analytics.orders
-   column_anomaly(column := discount_code, metric := null_rate, …)
-   2024-01-16 · non-blocking failure · 1 row
+┃ not_null failed on db.analytics.payments
+┃ Status                      Intervals
+┃ Blocking failure            2024-01-14 → 2024-01-16 (3)
+┃ Result
+┃ 6 rows
+┃ Arguments
+┃   columns := (payment_id, customer_id)
 
-🟡 db.analytics.orders
-   dimension_anomaly(dimension := country, …)
-   2024-01-16 · non-blocking failure · 3 rows
-
-sqlmesh-observe monitor · prod
+┃ row_count anomaly on db.analytics.order_items
+┃ Status                      Interval
+┃ Anomaly                     2024-01-16
+┃ Value
+┃ 1,204 (expected 3,850 – 4,410)
 ```
 
-🔴 marks a blocking failure or an audit error, 🟡 a non-blocking failure, and 📈 an anomaly. A
-message lists at most `max_issues` issues (15) and counts the rest, so it stays within Slack's
-size limits.
+The bar beside each issue is red for a blocking failure or an audit error, amber for a
+non-blocking failure, and purple for a metric anomaly. An audit error shows its error message. A
+message lists at most `max_issues` issues (15, up to 20) and counts the rest, so it stays within
+Slack's size limits.
 
 ### Getting a webhook
 
