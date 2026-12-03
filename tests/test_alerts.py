@@ -333,3 +333,31 @@ def test_message_keeps_the_latest_detail_for_anomalies() -> None:
         "- db.shop.payments · row_count anomaly · 2024-01-14 → 2024-01-15 (2 intervals) "
         "· anomaly · latest 500 (expected 10)"
     )
+
+
+@pytest.mark.usefixtures("collector")
+def test_monitor_through_slack_keeps_issues_when_slack_rejects_them(
+    project: Path, probe: Probe
+) -> None:
+    from test_slack import FakeSlack
+
+    from sqlmesh_observability.slack import SlackAlerts
+
+    slack = FakeSlack()
+    try:
+        slack.status, slack.body = 410, "channel_is_archived"
+        _owned_failures(project, probe, alert_target=SlackAlerts(webhook_url=slack.url))
+        assert _monitor(project) == 1
+        assert _watermarks(project) == [], "a rejected post must be retried"
+
+        slack.status, slack.body = 200, "ok"
+        slack.requests.clear()
+        assert _monitor(project) == 0
+        headers = sorted(r["json"]["text"] for r in slack.requests)
+        assert [h.split(" (")[0] for h in headers] == [
+            "1 new issue in prod for growth-team",
+            "2 new issues in prod for payments-team",
+        ]
+        assert len(_watermarks(project)) == 1
+    finally:
+        slack.close()

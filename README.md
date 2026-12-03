@@ -125,7 +125,7 @@ reads it only through SQLMesh's state reader and never writes to it.
 | [Coming from dbt](https://w4n2.github.io/sqlmesh-observability/dbt-tests/) | Each dbt, dbt_utils, dbt_expectations, and Elementary test, and its SQLMesh audit |
 | [Passive monitors](https://w4n2.github.io/sqlmesh-observability/monitors/) | Volume, freshness, schema, and column metrics, and how they are scored |
 | [Report and app](https://w4n2.github.io/sqlmesh-observability/report/) | The views, lineage, and deploying `serve` |
-| [Alerts](https://w4n2.github.io/sqlmesh-observability/alerts/) | `monitor`, notification targets, and grouping |
+| [Alerts](https://w4n2.github.io/sqlmesh-observability/alerts/) | `monitor`, Slack, other notification targets, and grouping |
 | [CLI reference](https://w4n2.github.io/sqlmesh-observability/cli/) | `status`, `report`, `serve`, `monitor`, `init-audits` |
 | [Warehouses](https://w4n2.github.io/sqlmesh-observability/warehouses/) | Supported warehouses, grants, login, and table name case |
 | [Warehouse tables](https://w4n2.github.io/sqlmesh-observability/warehouse-tables/) | The tables the package writes |

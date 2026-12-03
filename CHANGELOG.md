@@ -38,6 +38,12 @@ not in a SQLMesh release yet. The pre-releases below are tested against SQLMesh 
 
 ### Added
 
+- **Slack alerts:** `SlackAlerts`, an `alert_target` for `sqlmesh-observe monitor` that posts each
+  owner's new issues to Slack, through an incoming webhook or a bot token with a channel per
+  owner. Messages stay within Slack's size limits, and a rejected or failed post raises, so
+  `monitor` sends the issues again on its next run. See
+  [Alerts](https://w4n2.github.io/sqlmesh-observability/alerts/#slack).
+- Alert targets receive `environment=` in `send()`.
 - `seasonality := day_of_week` for `volume_anomaly`, `column_anomaly`, and `dimension_anomaly`,
   and `"seasonality": "day_of_week"` for the `volume` and `freshness` monitors: compare a day
   only with the same weekday. For tables with a weekly pattern. See

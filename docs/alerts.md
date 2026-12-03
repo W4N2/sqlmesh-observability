@@ -3,9 +3,96 @@
 `sqlmesh-observe monitor` sends **one message per model owner** for new prod audit failures and
 anomalies, through a notification target you provide. Schedule it to run every few minutes.
 
-## Setup
+## Slack
 
-Write a SQLMesh `GenericNotificationTarget` subclass and pass an instance to `install()`:
+Pass `SlackAlerts` as the `alert_target`:
+
+```python
+# config.py
+import os
+
+from sqlmesh_observability import SlackAlerts, install
+
+config = install(
+    Config(...),
+    "warehouse",
+    alert_target=SlackAlerts(webhook_url=os.environ["SLACK_WEBHOOK_URL"]),
+)
+```
+
+```bash
+sqlmesh-observe monitor            # e.g. every 10 minutes from cron or your orchestrator
+```
+
+Each owner's message lists their new issues, one per section:
+
+```text
+🟡 2 new issues in prod · sales
+
+🟡 db.analytics.orders
+   column_anomaly(column := discount_code, metric := null_rate, …)
+   2024-01-16 · non-blocking failure · 1 row
+
+🟡 db.analytics.orders
+   dimension_anomaly(dimension := country, …)
+   2024-01-16 · non-blocking failure · 3 rows
+
+sqlmesh-observe monitor · prod
+```
+
+🔴 marks a blocking failure or an audit error, 🟡 a non-blocking failure, and 📈 an anomaly. A
+message lists at most `max_issues` issues (15) and counts the rest, so it stays within Slack's
+size limits.
+
+### Getting a webhook
+
+1. Go to [api.slack.com/apps](https://api.slack.com/apps), click **Create New App**, then
+   **From scratch**, and pick your workspace.
+2. Open **Incoming Webhooks**, switch it on, click **Add New Webhook to Workspace**, and choose
+   the channel.
+3. Copy the webhook URL into a secret your scheduler passes as `SLACK_WEBHOOK_URL`. Anyone with
+   the URL can post to the channel, so keep it out of `config.py` and out of git.
+
+### A channel per owner
+
+A webhook posts to one channel. To send each owner's issues to their own channel, use a bot
+token instead: in the same Slack app, open **OAuth & Permissions**, add the `chat:write` bot
+scope, install the app, and invite the bot to each channel (`/invite @your-app`).
+
+```python
+SlackAlerts(
+    token=os.environ["SLACK_BOT_TOKEN"],
+    channels={"payments-team": "#payments", "growth-team": "#growth"},
+    channel="#data-alerts",            # everyone else, and models with no owner
+    report_url="https://observability.example.com",
+)
+```
+
+### Options
+
+| Argument | Default | Meaning |
+| --- | --- | --- |
+| `webhook_url` | | An incoming webhook. Use this or `token`. |
+| `token` | | A bot token with `chat:write`. Use this or `webhook_url`. |
+| `channels` | `{}` | With a token: the channel for each owner, as written in the models' `owner`. |
+| `channel` | | With a token: the channel for owners not in `channels` and for models with no owner. |
+| `report_url` | | Adds an "Open the report" link, for example to `sqlmesh-observe serve` or a published report. |
+| `max_issues` | `15` | Issues listed in one message; the rest are counted. |
+| `timeout` | `10` | Seconds to wait for Slack. |
+
+If Slack rejects a message or cannot be reached, `SlackAlerts` raises an error, `monitor` exits 1,
+and the issues are sent again on its next run (see [Delivery](#delivery)). The error says what Slack
+replied, such as `no_service` for a deleted webhook or `not_in_channel` for a bot that was not
+invited, and never includes the URL or the token.
+
+SQLMesh's own `SlackWebhookNotificationTarget` also works as an `alert_target`, but it ignores
+Slack's error replies: a rejected message counts as delivered and is never sent again. Use
+`SlackAlerts`.
+
+## Other targets
+
+Any SQLMesh notification target works. To post somewhere else, write a
+`GenericNotificationTarget` subclass and pass an instance to `install()`:
 
 ```python
 # config.py
@@ -17,10 +104,6 @@ class TeamChat(GenericNotificationTarget):
         post_to_chat(msg)
 
 config = install(Config(...), "warehouse", alert_target=TeamChat())
-```
-
-```bash
-sqlmesh-observe monitor            # e.g. every 10 minutes from cron or your orchestrator
 ```
 
 Without an `alert_target`, `monitor` prints the messages instead. `monitor --dry-run` shows what
@@ -54,7 +137,7 @@ summed. For an anomaly over several intervals, the line shows the latest value.
 `notify_on`. The call is:
 
 ```python
-target.send(notification_status, msg, owner=..., alerts=[...])
+target.send(notification_status, msg, owner=..., alerts=[...], environment=...)
 ```
 
 | Argument | Value |
@@ -62,6 +145,7 @@ target.send(notification_status, msg, owner=..., alerts=[...])
 | `notification_status` | `NotificationStatus.FAILURE` if the group has a blocking failure or an audit error, otherwise `NotificationStatus.WARNING`. |
 | `msg` | The message text shown above. |
 | `owner` | The owner, or `None` for the group without one. |
+| `environment` | The environment, `prod` by default. |
 | `alerts` | One dict per interval, not per line: `kind` (`audit` or `anomaly`), `severity`, `model_name`, `owner`, `signal`, `interval_start`, `status`, `detail`, `invocation_id`, `rows` (failing rows, for audit failures). |
 
 ## Delivery

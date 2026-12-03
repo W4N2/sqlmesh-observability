@@ -27,7 +27,7 @@ config = install(
 | `schema` | `"observability"` | Schema for the package's tables, or `catalog.schema`. |
 | `monitors` | off | Passive metrics recorded after each plan or run. See [Passive monitors](monitors.md). |
 | `sample_rows` | `0` | When an audit fails, keep up to this many of its failing rows as JSON in `audit_samples`. The audit query is run again on the default gateway to get them. `0` turns this off. |
-| `alert_target` | `None` | A notification target instance, usually a `GenericNotificationTarget` subclass, that `sqlmesh-observe monitor` sends through. See [Alerts](alerts.md). |
+| `alert_target` | `None` | Where `sqlmesh-observe monitor` sends alerts: `SlackAlerts(...)`, or any SQLMesh notification target. See [Alerts](alerts.md). |
 | `console_summary` | `True` | After a plan or run, print a short summary when the passive monitors find an anomaly or a schema change in it. Nothing is printed when there is no news. See [the CLI reference](cli.md#during-sqlmesh-plan-and-sqlmesh-run). |
 
 The read-side commands (`report`, `serve`, `monitor`) load the same `config.py`. When `install()`

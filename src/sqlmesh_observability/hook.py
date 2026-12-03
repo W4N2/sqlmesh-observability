@@ -68,7 +68,8 @@ def install(
         sample_rows: For a failing audit, store up to this many of its rows as JSON in
             ``audit_samples``, by re-running the audit query on the default gateway. 0 is off.
         alert_target: A notification target instance (a ``GenericNotificationTarget`` subclass)
-            that ``sqlmesh-observe monitor`` sends its grouped messages through. Only ``monitor``
+            that ``sqlmesh-observe monitor`` sends its grouped messages through, such as
+            ``SlackAlerts(webhook_url=...)``. Only ``monitor``
             uses it: it is not added to ``config.notification_targets``, so SQLMesh never calls
             it during a plan or run.
         console_summary: After a plan or run, print a short summary when the passive monitors

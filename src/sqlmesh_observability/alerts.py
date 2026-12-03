@@ -398,6 +398,7 @@ def monitor(
                     item.message(environment),
                     owner=item.owner,
                     alerts=[asdict(a) for a in item.alerts],
+                    environment=environment,
                 )
             except Exception as error:
                 outcome.deliveries.append(Delivery(item.owner, len(item.issues), str(error)))

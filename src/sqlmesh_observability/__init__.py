@@ -10,5 +10,6 @@ See the documentation in docs/ for configuration and commands.
 """
 
 from sqlmesh_observability.hook import install
+from sqlmesh_observability.slack import SlackAlerts
 
-__all__ = ["install"]
+__all__ = ["SlackAlerts", "install"]
