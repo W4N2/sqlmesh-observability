@@ -5,8 +5,8 @@ It installs as a Python package next to SQLMesh, is enabled from `config.py`, an
 to SQLMesh itself.
 
 !!! warning "Pre-alpha"
-    Expect breaking changes before 1.0. Requires Python 3.9 or newer and a SQLMesh release with
-    the execution-observation API (added after `v0.236.4`).
+    Expect breaking changes before 1.0. Requires Python 3.9 or newer and SQLMesh 0.237.0 or
+    newer.
 
 [Open the live demo report](demo/index.html){ .md-button .md-button--primary }
 [Get started](getting-started.md){ .md-button }

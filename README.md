@@ -19,8 +19,8 @@ schema monitors, and a report that stays usable at 1,500 models. It is a package
 [1,500-model demo](https://w4n2.github.io/sqlmesh-observability/demo/scale.html) ·
 [Documentation](https://w4n2.github.io/sqlmesh-observability/)
 
-> **Pre-alpha.** Expect breaking changes before 1.0. It needs SQLMesh's execution-observation
-> API, which is on SQLMesh `main` but not yet in a release (it was added after `v0.236.4`).
+> **Pre-alpha.** Expect breaking changes before 1.0. It needs SQLMesh 0.237.0 or newer, the first
+> release with the execution-observation API.
 
 ## What it does
 

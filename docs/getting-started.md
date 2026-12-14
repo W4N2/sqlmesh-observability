@@ -5,8 +5,8 @@ This guide adds observability to an existing SQLMesh project, runs a plan, and o
 ## Requirements
 
 - Python 3.9 or newer.
-- SQLMesh with the execution-observation API, added after `v0.236.4`. Installing the package
-  pulls in a compatible SQLMesh.
+- SQLMesh 0.237.0 or newer (the first release with the execution-observation API). Installing
+  the package pulls in a compatible SQLMesh.
 - A project configured in Python (`config.py`). The package hooks in from Python config, and
   SQLMesh does not support this from YAML config.
 

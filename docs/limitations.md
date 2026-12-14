@@ -1,7 +1,7 @@
 # Known limitations
 
-- **SQLMesh version.** The package needs SQLMesh's execution-observation API, added after
-  `v0.236.4`. Older SQLMesh versions are not supported.
+- **SQLMesh version.** The package needs SQLMesh 0.237.0 or newer, the first release with the
+  execution-observation API. Older SQLMesh versions are not supported.
 - **Warehouses.** DuckDB and Postgres are tested on every change, and Snowflake, BigQuery,
   and MotherDuck end to end by hand (`tests/test_snowflake.py`, `tests/test_bigquery.py`,
   `tests/test_motherduck.py`). Other engines

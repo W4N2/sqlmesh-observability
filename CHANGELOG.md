@@ -5,12 +5,16 @@ All notable changes to `sqlmesh-observability`. The format follows
 [Semantic Versioning](https://semver.org/). Until 1.0, any release may include breaking changes.
 
 The package needs SQLMesh's execution-observation API
-([SQLMesh #6051](https://github.com/SQLMesh/sqlmesh/pull/6051), merged 31 October 2026), which is
-not in a SQLMesh release yet. The pre-releases below are tested against SQLMesh `main`.
+([SQLMesh #6051](https://github.com/SQLMesh/sqlmesh/pull/6051)), first released in SQLMesh 0.237.0.
+The pre-releases up to 0.1.0a8 were tested against SQLMesh `main`.
 
 ## [Unreleased]
 
 ### Changed
+
+- **Requires SQLMesh 0.237.0 or newer**, the first release with the execution-observation API.
+  Installing the package from PyPI now pulls in a released SQLMesh; CI, the docs build, and the
+  release workflow test against the PyPI release instead of a pinned SQLMesh `main` commit.
 
 - **Report styling and chart UX:** refined light and dark surface contrast, typography, form
   controls, table spacing, and model metadata layout; metric charts now draw gradient area fills,

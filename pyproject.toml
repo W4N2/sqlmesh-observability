@@ -28,9 +28,8 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    # TODO: pin to the first SQLMesh release that includes execution observations
-    # (SQLMesh commit a8e3405f, after v0.236.4).
-    "sqlmesh",
+    # 0.237.0 is the first release with the execution-observation API.
+    "sqlmesh>=0.237.0",
 ]
 
 [project.optional-dependencies]
