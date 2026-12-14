@@ -20,8 +20,8 @@ schema monitors, and a report that stays usable at 1,500 models. It is a package
 [Documentation](https://w4n2.github.io/sqlmesh-observability/)
 
 > **Beta.** Breaking changes are still possible before 1.0 and are marked in the
-> [changelog](https://github.com/W4N2/sqlmesh-observability/blob/main/CHANGELOG.md). It needs SQLMesh 0.237.0 or newer, the first release with the
-> execution-observation API.
+> [changelog](https://github.com/W4N2/sqlmesh-observability/blob/main/CHANGELOG.md). It needs
+> SQLMesh 0.237.0 or newer, the first release with the execution-observation API.
 
 ## What it does
 
@@ -40,7 +40,8 @@ schema monitors, and a report that stays usable at 1,500 models. It is a package
   `sqlmesh-observe report` writes one offline HTML file, and `sqlmesh-observe serve` serves the
   same page as a read-only web app.
 - **Alerts.** `sqlmesh-observe monitor` sends one grouped message per model owner for new prod
-  failures and anomalies, through a SQLMesh notification target.
+  failures and anomalies: to Slack with the built-in `SlackAlerts`, or through any SQLMesh
+  notification target.
 
 | | |
 | --- | --- |
@@ -60,8 +61,10 @@ Wrap your config with `install()`, naming the gateway whose warehouse holds the 
 
 ```python
 # config.py
+import os
+
 from sqlmesh.core.config import Config
-from sqlmesh_observability import install
+from sqlmesh_observability import SlackAlerts, install
 
 config = install(
     Config(...),
@@ -71,6 +74,7 @@ config = install(
         "freshness": {"column": "updated_at"},
         "schema": True,
     },
+    alert_target=SlackAlerts(webhook_url=os.environ["SLACK_WEBHOOK_URL"]),  # optional
 )
 ```
 
@@ -80,6 +84,7 @@ Then use SQLMesh as usual, and open the report:
 sqlmesh plan                              # the log is written as it runs
 sqlmesh-observe status                    # health and open issues in the terminal
 sqlmesh-observe report -o report.html --open
+sqlmesh-observe monitor                   # alert owners about new prod issues (run on a schedule)
 ```
 
 To block a plan on an anomaly, copy the audits into your project (`sqlmesh-observe init-audits`)
@@ -152,7 +157,7 @@ scripts/ci.sh        # lint, types, and the test suite
 ```
 
 See [CONTRIBUTING.md](https://github.com/W4N2/sqlmesh-observability/blob/main/CONTRIBUTING.md)
-for the commit rules and the Snowflake test, and
+for the commit rules and the live warehouse tests, and
 [CHANGELOG.md](https://github.com/W4N2/sqlmesh-observability/blob/main/CHANGELOG.md) for release
 notes. [AGENTS.md](https://github.com/W4N2/sqlmesh-observability/blob/main/AGENTS.md) has guidance
 for coding agents.
