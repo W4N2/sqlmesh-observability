@@ -102,11 +102,11 @@ Before tagging, move `CHANGELOG.md`'s `[Unreleased]` entries under the new versi
 today's date, and update the compare links at the bottom.
 
 ```bash
-git tag -s v0.1.0a1 -m "v0.1.0a1"   # or -a if signing isn't set up
-git push origin v0.1.0a1
+git tag -s v0.1.1 -m "v0.1.1"   # or -a if signing isn't set up
+git push origin v0.1.1
 ```
 
 The workflow runs lint, types, and tests, builds the sdist and wheel, checks that the wheel's
 version matches the tag and that it ships the report and audit files, then publishes from the
-`pypi` GitHub environment. Use a pre-release tag (`a`, `b`, `rc`) until the package works against
-a released SQLMesh.
+`pypi` GitHub environment. Use a pre-release tag (`b`, `rc`) to try a risky change on PyPI
+before the final release.

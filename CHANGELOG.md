@@ -10,7 +10,14 @@ The pre-releases up to 0.1.0a8 were tested against SQLMesh `main`.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-14
+
+The first release on a released SQLMesh, and the first beta.
+
 ### Changed
+
+- **Beta.** The package is out of pre-alpha. Breaking changes are still possible before 1.0 and
+  are marked **Breaking** here.
 
 - **Requires SQLMesh 0.237.0 or newer**, the first release with the execution-observation API.
   Installing the package from PyPI now pulls in a released SQLMesh; CI, the docs build, and the
@@ -220,7 +227,8 @@ First release on PyPI.
 - `sqlmesh-observe monitor`: one grouped message per owner for new failures and anomalies.
 - A tag-triggered release workflow with PyPI trusted publishing.
 
-[Unreleased]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0a8...HEAD
+[Unreleased]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0a8...v0.1.0
 [0.1.0a8]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0a7...v0.1.0a8
 [0.1.0a7]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0a6...v0.1.0a7
 [0.1.0a6]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0a5...v0.1.0a6

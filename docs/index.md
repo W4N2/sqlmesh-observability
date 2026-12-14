@@ -4,8 +4,8 @@ Elementary-style data observability for [SQLMesh](https://github.com/SQLMesh/sql
 It installs as a Python package next to SQLMesh, is enabled from `config.py`, and needs no changes
 to SQLMesh itself.
 
-!!! warning "Pre-alpha"
-    Expect breaking changes before 1.0. Requires Python 3.9 or newer and SQLMesh 0.237.0 or
+!!! note "Beta"
+    Breaking changes are still possible before 1.0. Requires Python 3.9 or newer and SQLMesh 0.237.0 or
     newer.
 
 [Open the live demo report](demo/index.html){ .md-button .md-button--primary }
