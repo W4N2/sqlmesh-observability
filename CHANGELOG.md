@@ -10,6 +10,12 @@ The pre-releases up to 0.1.0a8 were tested against SQLMesh `main`.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A model that fails while SQLMesh creates its table is now named in the log.** The plan was
+  logged as failed, but no `model_runs` row said which model failed. The model now gets a `failure`
+  row with the error message and no interval.
+
 ## [0.1.0] - 2026-12-14
 
 The first release on a released SQLMesh, and the first beta.

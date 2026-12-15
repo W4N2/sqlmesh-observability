@@ -176,6 +176,58 @@ def test_skip_and_query_error(project: Path, probe: Probe) -> None:
     assert "missing_column" in by_name["broken"][1]
 
 
+def test_table_creation_failure_names_the_model(
+    project: Path, probe: Probe, collector: "Collector"
+) -> None:
+    """SQLMesh creates a new version's table before the first ``model`` observation, so a failure
+    there reaches the log only through the ``physical`` / ``create`` observation."""
+    from sqlmesh.core.context import Context
+    from sqlmesh.utils.errors import PlanError
+
+    from sqlmesh_observability.reader import load_report_data
+    from sqlmesh_observability.summary import detail, find_model
+
+    _install_on_load(probe)
+    _model(project, ONE_ROW, "not_null(columns := (id))")
+    (project / "models" / "broken.sql").write_text(
+        """
+MODEL (
+  name obs.broken,
+  kind INCREMENTAL_BY_TIME_RANGE (time_column ds, batch_size 1),
+  cron '@daily'
+);
+
+SELECT CAST(@start_ds AS DATE) AS ds, id FROM no_such_schema.no_such_table
+"""
+    )
+    context = Context(paths=str(project))
+    with pytest.raises(PlanError):
+        _plan(context)
+
+    (invocation,) = collector.finished
+    (failed,) = [m for m in invocation.models if m.status == "failure"]
+    assert failed.model_name == '"warehouse"."obs"."broken"'
+
+    assert _rows(context, "invocations", "status") == [("failure",)]
+    (row,) = context.engine_adapter.fetchall(
+        "SELECT model_name, version, physical_table, interval_start, interval_end, environment, "
+        f"audit_only, duration_ms, error_message FROM {SCHEMA}.model_runs WHERE status = 'failure'"
+    )
+    snapshot = context.get_snapshot("obs.broken", raise_if_missing=True)
+    assert row[:2] == (snapshot.name, snapshot.version)
+    assert row[2] == snapshot.table_name()
+    assert row[3:7] == (None, None, "prod", False)  # no interval: nothing was evaluated
+    assert row[7] >= 0
+    assert "no_such_table" in row[8]
+    context.close()
+
+    # The read side copes with a run that has no interval.
+    data = load_report_data(project)
+    assert data.invocations[0].failed_runs == 1
+    (run,) = detail(find_model(data, "obs.broken")).runs
+    assert run[:2] == (None, "failure")
+
+
 # --- When rows are written -----------------------------------------------------------------------
 
 

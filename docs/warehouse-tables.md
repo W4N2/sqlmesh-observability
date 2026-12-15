@@ -30,7 +30,9 @@ Names are created in the warehouse's case for unquoted names, so they read witho
 
 **`model_runs`:** `invocation_id`, `model_name`, `snapshot_id`, `version`, `physical_table`,
 `interval_start`, `interval_end`, `batch_index`, `execution_time`, `environment`, `audit_only`,
-`status`, `duration_ms`, `error_message`.
+`status`, `duration_ms`, `error_message`. SQLMesh creates a new version's table before it evaluates
+any interval. If that fails, the model gets one `failure` row with no interval, batch, or execution
+time.
 
 **`audit_results`:** `invocation_id`, `model_name`, `snapshot_id`, `version`, `physical_table`,
 `environment`, `audit_name`, `args_json`, `interval_start`, `interval_end`, `status` (`pass`,

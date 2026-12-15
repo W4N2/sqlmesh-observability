@@ -33,7 +33,12 @@ Status = t.Literal["success", "failure", "unfinished"]
 
 @dataclasses.dataclass
 class ModelRun:
-    """One model interval batch, from a ``model`` observation."""
+    """One model interval batch, from a ``model`` observation.
+
+    Also a failed creation of a model version's table, from a ``physical`` / ``create``
+    observation. SQLMesh creates the table before it evaluates any interval, so that row has no
+    interval or batch.
+    """
 
     invocation_id: str
     model_name: str
@@ -162,6 +167,7 @@ class Collector:
         self._slot: t.Optional[_Slot] = None
         self._open: t.Dict[str, Invocation] = {}
         self._open_models: t.Dict[int, _OpenModel] = {}
+        self._open_creates: t.Dict[int, datetime.datetime] = {}  # when each creation started
         self.finished: t.List[Invocation] = []
         self.record_finished = False  # test-only; a long-lived process must not grow this list
         self.writer: t.Optional[t.Any] = None  # sqlmesh_observability.writer.Writer
@@ -234,6 +240,9 @@ class Collector:
                 self._model_start(invocation_id, facts)
             else:
                 self._model_finish(facts, error)
+        elif kind == "physical" and facts.get("action") == "create" and phase == "start":
+            with self._lock:
+                self._open_creates[id(facts)] = _now()
         elif phase != "finish":
             return
         elif kind == "physical":
@@ -243,6 +252,8 @@ class Collector:
                 if current is not None and current.invocation_id == invocation_id:
                     target = facts.get("target")
                     current.physical_table = None if target is None else str(target)
+            elif physical_action == "create":
+                self._create_finish(invocation_id, facts, error)
             if error is None and (
                 physical_action in ("create", "schema_migration")
                 or (physical_action == "materialize" and facts.get("creating"))
@@ -362,6 +373,44 @@ class Collector:
         if invocation is not None:
             with self._lock:
                 invocation.models.append(record)
+
+    def _create_finish(
+        self, invocation_id: str, facts: t.Mapping[str, t.Any], error: t.Optional[BaseException]
+    ) -> None:
+        """Record a failed table creation as a failed model run.
+
+        No ``model`` observation follows it, so nothing else would name the model. A creation that
+        succeeds is not a run: the ``model`` observations that follow it are.
+        """
+        with self._lock:
+            started_at = self._open_creates.pop(id(facts), None)
+        invocation = self._invocation(invocation_id)
+        if error is None or invocation is None:
+            return
+        snapshot = facts.get("snapshot")
+        target = facts.get("target")
+        finished_at = _now()
+        started_at = started_at or finished_at
+        record = ModelRun(
+            invocation_id=invocation_id,
+            model_name=str(getattr(snapshot, "name", "")),
+            snapshot_id=str(getattr(snapshot, "identifier", "")),
+            version=str(getattr(snapshot, "version", "")),
+            interval_start=None,
+            interval_end=None,
+            batch_index=None,
+            execution_time=None,
+            audit_only=False,
+            environment=invocation.environment,
+            started_at=started_at,
+            physical_table=None if target is None else str(target),
+            finished_at=finished_at,
+            duration_ms=int((finished_at - started_at).total_seconds() * 1000),
+            status="failure",
+        )
+        record.error_type, record.error_message = _error_fields(error)
+        with self._lock:
+            invocation.models.append(record)
 
     def _audit_finish(
         self, invocation_id: str, facts: t.Mapping[str, t.Any], error: t.Optional[BaseException]
