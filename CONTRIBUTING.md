@@ -106,7 +106,28 @@ git tag -s v0.1.1 -m "v0.1.1"   # or -a if signing isn't set up
 git push origin v0.1.1
 ```
 
-The workflow runs lint, types, and tests, builds the sdist and wheel, checks that the wheel's
-version matches the tag and that it ships the report and audit files, then publishes from the
-`pypi` GitHub environment. Use a pre-release tag (`b`, `rc`) to try a risky change on PyPI
+The workflow checks that the tag is on `main`, runs lint, types, and tests, and builds the sdist
+and wheel with the hash-pinned tools in `.github/release/requirements.txt`. It then checks that
+the version matches the tag and that the files match the tagged source
+(`scripts/check_dist.py`), and publishes from the `pypi` GitHub environment. That last job waits
+for approval. Before approving, check that you pushed the tag yourself and that its commit is the
+one you meant to release. Use a pre-release tag (`b`, `rc`) to try a risky change on PyPI
 before the final release.
+
+### Release tools
+
+Dependabot proposes updates to the pinned GitHub Actions and build tools once a version is a week
+old. To change the tools by hand, edit `.github/release/requirements.in` and run the command at
+the top of `.github/release/requirements.txt`.
+
+### If a release is compromised
+
+1. Stop more uploads: reject any waiting `pypi` deployment, and remove the trusted publisher in
+   the PyPI project's settings.
+2. [Yank](https://docs.pypi.org/project-management/yanking/) the release, and report it to
+   security@pypi.org. A yanked version still installs for anyone who pins it, so PyPI may need
+   to remove malicious files.
+3. End other sessions and change credentials on the GitHub and PyPI accounts, then review recent
+   commits, tags, workflow runs, and collaborators.
+4. Publish a GitHub security advisory that names the bad versions and what they did.
+5. Release a clean, higher version. PyPI never lets a filename be used again.

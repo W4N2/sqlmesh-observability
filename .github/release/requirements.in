@@ -1,0 +1,6 @@
+# Tools that build a release (.github/workflows/release.yml). Includes pyproject.toml's
+# [build-system] requires, because the build runs without isolation.
+build
+setuptools>=77
+setuptools_scm>=8
+twine

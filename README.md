@@ -162,6 +162,11 @@ for the commit rules and the live warehouse tests, and
 notes. [AGENTS.md](https://github.com/W4N2/sqlmesh-observability/blob/main/AGENTS.md) has guidance
 for coding agents.
 
+## Security
+
+[SECURITY.md](https://github.com/W4N2/sqlmesh-observability/blob/main/SECURITY.md) covers how to
+report a vulnerability, how releases are protected, and how to check one before you install it.
+
 ## License
 
 Apache License 2.0. See [LICENSE](https://github.com/W4N2/sqlmesh-observability/blob/main/LICENSE)

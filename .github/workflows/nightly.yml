@@ -10,21 +10,22 @@ on:
 
 permissions:
   contents: read
-  issues: write
 
 env:
   SQLMESH__DISABLE_ANONYMIZED_ANALYTICS: "1"
-  GH_TOKEN: ${{ github.token }}
 
 jobs:
   test-main:
     runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.install.outputs.sha }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
 
@@ -42,10 +43,19 @@ jobs:
       - name: Test
         run: pytest -q -p no:warnings
 
+  # A separate job, so the unreleased code above never runs with a token that can write issues.
+  report:
+    needs: test-main
+    if: failure()
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
       - name: Report a failure
-        if: failure()
         env:
-          SHA: ${{ steps.install.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ needs.test-main.outputs.sha }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           title="Nightly: checks fail against SQLMesh main"

@@ -1,0 +1,23 @@
+# Keeps the pinned GitHub Actions and release build tools current. The cooldown leaves time for a
+# malicious version to be found and removed before it is proposed here.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: pip
+    directory: /.github/release
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      release-tools:
+        patterns: ["*"]

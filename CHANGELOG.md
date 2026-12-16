@@ -10,6 +10,18 @@ The pre-releases up to 0.1.0a8 were tested against SQLMesh `main`.
 
 ## [Unreleased]
 
+### Added
+
+- **`install(..., enabled=False)` records nothing.** Plans and runs are not observed and no tables
+  are created, while `sqlmesh-observe` commands keep using the other settings. See
+  [Store less, or nothing](https://w4n2.github.io/sqlmesh-observability/configuration/#store-less-or-nothing).
+
+### Security
+
+- Releases are built with hash-pinned tools and commit-pinned GitHub Actions, and the wheel and
+  sdist are compared with the tagged source before they can be published.
+- `SECURITY.md` says how to report a vulnerability and how to verify a release.
+
 ## [0.1.1] - 2026-12-16
 
 ### Fixed
