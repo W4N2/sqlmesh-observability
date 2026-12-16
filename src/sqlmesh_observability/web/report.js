@@ -1769,7 +1769,8 @@
   var VIEWS = { overview: viewOverview, models: viewModels, model: viewModel, lineage: viewLineage, tests: viewTests, incidents: viewIncidents, runs: viewRuns, schema: viewSchema };
   function render() {
     route = parse();
-    if (!VIEWS[route.view]) route = { view: "overview", params: {} };
+    // Own keys only: VIEWS also inherits names such as toString.
+    if (!Object.prototype.hasOwnProperty.call(VIEWS, route.view)) route = { view: "overview", params: {} };
     var tab = route.view === "model" ? "models" : route.view;
     app.querySelectorAll(".tabs a").forEach(function (a) {
       if (a.dataset.view === tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
