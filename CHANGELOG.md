@@ -10,6 +10,8 @@ The pre-releases up to 0.1.0a8 were tested against SQLMesh `main`.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-16
+
 ### Fixed
 
 - **A model that fails while SQLMesh creates or migrates its table is now named in the log.** The
@@ -245,7 +247,8 @@ First release on PyPI.
 - `sqlmesh-observe monitor`: one grouped message per owner for new failures and anomalies.
 - A tag-triggered release workflow with PyPI trusted publishing.
 
-[Unreleased]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0a8...v0.1.0
 [0.1.0a8]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0a7...v0.1.0a8
 [0.1.0a7]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0a6...v0.1.0a7
