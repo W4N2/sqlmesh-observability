@@ -1766,11 +1766,13 @@
 
   // ---------------------------------------------------------------- router
 
-  var VIEWS = { overview: viewOverview, models: viewModels, model: viewModel, lineage: viewLineage, tests: viewTests, incidents: viewIncidents, runs: viewRuns, schema: viewSchema };
+  // A Map, not an object, so a URL can't name an inherited property such as toString.
+  var VIEWS = new Map([["overview", viewOverview], ["models", viewModels], ["model", viewModel], ["lineage", viewLineage],
+    ["tests", viewTests], ["incidents", viewIncidents], ["runs", viewRuns], ["schema", viewSchema]]);
   function render() {
     route = parse();
-    // Own keys only: VIEWS also inherits names such as toString.
-    if (!Object.prototype.hasOwnProperty.call(VIEWS, route.view)) route = { view: "overview", params: {} };
+    if (!VIEWS.has(route.view)) route = { view: "overview", params: {} };
+    var view = VIEWS.get(route.view);
     var tab = route.view === "model" ? "models" : route.view;
     app.querySelectorAll(".tabs a").forEach(function (a) {
       if (a.dataset.view === tab) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
@@ -1778,7 +1780,7 @@
     layoutEl.classList.remove("wide");
     treeEl.removeAttribute("data-open");
     page.innerHTML = "";
-    VIEWS[route.view]();
+    if (typeof view === "function") view();
     drawTree();
     var title = { overview: "Dashboard", models: "Models", model: route.params.name, lineage: "Lineage", tests: "Test results", incidents: "Incidents", runs: "Runs", schema: "Schema changes" }[route.view];
     document.title = title + " · sqlmesh-observe · " + D.environment;
