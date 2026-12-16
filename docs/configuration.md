@@ -13,6 +13,7 @@ config = install(
     sample_rows=0,          # failing rows to keep per failed audit
     alert_target=None,      # notification target for `sqlmesh-observe monitor`
     console_summary=True,   # print anomalies and schema changes after a plan or run
+    enabled=True,           # False records nothing
 )
 ```
 
@@ -29,44 +30,48 @@ config = install(
 | `sample_rows` | `0` | When an audit fails, keep up to this many of its failing rows as JSON in `audit_samples`. The audit query is run again on the default gateway to get them. `0` turns this off. |
 | `alert_target` | `None` | Where `sqlmesh-observe monitor` sends alerts: `SlackAlerts(...)`, or any SQLMesh notification target. See [Alerts](alerts.md). |
 | `console_summary` | `True` | After a plan or run, print a short summary when the passive monitors find an anomaly or a schema change in it. Nothing is printed when there is no news. See [the CLI reference](cli.md#during-sqlmesh-plan-and-sqlmesh-run). |
+| `enabled` | `True` | `False` records nothing. See [Store less, or nothing](#store-less-or-nothing). |
 
 The read-side commands (`report`, `serve`, `monitor`) load the same `config.py`. When `install()`
 is called there, they use its gateway and schema unless you pass `--gateway` or `--schema`.
 
 ## Store less, or nothing
 
-Once `install()` is called, every plan and run is written to the log. There is no argument that
-turns this off, and no setting per environment, so a dev plan is logged like a prod one.
+By default every plan and run is written to the log, whatever its environment.
 
 ### Write nothing
 
-Don't call `install()`. To choose per process, put the call behind an environment variable of your
-own:
+Pass `enabled=False`. To choose per process, read an environment variable of your own:
 
 ```python
 import os
 
-config = Config(...)
-
-if os.getenv("OBSERVABILITY_ENABLED", "true").lower() == "true":
-    config = install(config, "warehouse")
+config = install(
+    Config(...),
+    "warehouse",
+    enabled=os.getenv("OBSERVABILITY_ENABLED", "true").lower() == "true",
+)
 ```
 
 ```bash
 OBSERVABILITY_ENABLED=false sqlmesh plan dev   # nothing is recorded
 ```
 
-The variable name is only an example: the package does not read it. Set it before the process
-starts, and restart a running `sqlmesh ui` after changing it.
+The variable name is only an example: the package does not read it. `enabled` must be `True` or
+`False`. Text such as `"false"` raises an error, because Python would treat it as true. Set the
+variable before the process starts, and restart a running `sqlmesh ui` after changing it.
 
-With `install()` skipped:
+With `enabled=False`:
 
-- No tables are created or written, and no passive monitors or console summary run.
+- No tables are created or written by plans and runs, and no passive monitors or console summary
+  run.
 - The [package audits](audits.md) still run and can still block a plan. They query your models,
   not the log.
-- Skipped plans and runs are missing from the report and alerts, and can't be added later.
-- `sqlmesh-observe` commands lose the `install()` settings, including `alert_target` and
-  `monitors`. Leave the variable on for them.
+- The plans and runs are missing from the report and alerts, and can't be added later.
+- `sqlmesh-observe` commands still work on what is already stored, with the same settings.
+  `sqlmesh-observe monitor` still saves how far it has alerted, in `alert_watermarks`.
+
+There is no setting per SQLMesh environment: `config.py` loads before SQLMesh chooses one.
 
 ### Store less
 
@@ -89,6 +94,8 @@ Changing these settings does not delete rows already stored. See
 [Warehouse tables](warehouse-tables.md) for what each table holds.
 
 ## What `install()` changes
+
+With `enabled=False` it changes nothing. Otherwise:
 
 - It appends one notification target to `config.notification_targets`. That target sends no
   messages. It only marks where each plan or run starts and ends.

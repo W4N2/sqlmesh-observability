@@ -46,6 +46,7 @@ def install(
     sample_rows: int = 0,
     alert_target: t.Optional[t.Any] = None,
     console_summary: bool = True,
+    enabled: bool = True,
 ) -> "Config":
     """Enable observability for the SQLMesh project whose ``config.py`` calls this.
 
@@ -74,11 +75,18 @@ def install(
             it during a plan or run.
         console_summary: After a plan or run, print a short summary when the passive monitors
             find an anomaly or a schema change in it. Nothing is printed when there is no news.
+        enabled: False records nothing: plans and runs are not observed, and no table is created
+            or written. The ``sqlmesh-observe`` commands still use the other settings. Must be a
+            real ``bool``, so compare an environment variable rather than passing its text.
 
     Returns:
         The same ``config`` object.
     """
     from sqlmesh.core.console import get_console
+
+    if not isinstance(enabled, bool):
+        # "false" is truthy: accepting it would keep writing for someone who asked not to.
+        raise ValueError(f"install(enabled=...) must be True or False, not {enabled!r}")
 
     collector = get_collector()
     collector.settings = {
@@ -88,7 +96,11 @@ def install(
         "sample_rows": sample_rows,
         "alert_target": alert_target,
         "console_summary": console_summary,
+        "enabled": enabled,
     }
+    if not enabled:
+        collector.writer = None
+        return config
     _configure_writer(
         collector,
         config,
@@ -167,6 +179,10 @@ def wrap_console(console: t.Any) -> bool:
             previous = previous_getter()
         except Exception:
             logger.debug("sqlmesh-observability: chained observer getter failed", exc_info=True)
+
+        # A console wrapped by an earlier load of config.py stays wrapped after enabled=False.
+        if not get_collector().settings.get("enabled", True):
+            return previous
 
         try:
             invocation_id: t.Optional[str] = get_collector().begin()

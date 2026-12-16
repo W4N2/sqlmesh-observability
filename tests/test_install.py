@@ -407,3 +407,93 @@ def test_coexists_with_console_replacing_package(
     assert [i.command for i in collector.finished] == ["plan", "run"]
     assert all(len(i.models) == 2 for i in collector.finished)
     assert holder["console"].evaluations_started == 4  # the other package still sees its events
+
+
+# --- enabled=False -------------------------------------------------------------------------------
+
+
+def _log_tables(project: Path) -> t.List[str]:
+    import duckdb
+
+    with duckdb.connect(str(project.parent / "warehouse.duckdb")) as connection:
+        rows = connection.execute(
+            "SELECT table_name FROM duckdb_tables() WHERE schema_name = 'observability'"
+        ).fetchall()
+    return [name for (name,) in rows]
+
+
+def test_disabled_install_changes_nothing_and_keeps_settings(
+    probe: Probe, project: Path, collector: "Collector"
+) -> None:
+    from sqlmesh.core.console import configure_console
+    from sqlmesh.core.context import Context
+
+    from sqlmesh_observability import install
+    from sqlmesh_observability.hook import is_wrapped
+    from sqlmesh_observability.reader import _load_project_config
+
+    configure_console()  # a fresh console: an earlier test may have wrapped the current one
+
+    probe.hook = lambda config: install(
+        config, "local", schema="obs", monitors={"volume": True}, enabled=False
+    )
+    context = Context(paths=str(project))
+    assert not is_wrapped(context.console)
+    assert context.config.notification_targets == []
+    _plan(context)
+    context.close()
+
+    assert collector.finished == []
+    assert collector.writer is None
+    _, settings = _load_project_config(project)
+    assert (settings["connection"], settings["schema"]) == ("local", "obs")
+    assert settings["monitors"] == {"volume": True}
+
+
+def test_disabling_on_reload_stops_writes_and_reenabling_resumes(
+    probe: Probe, project: Path, collector: "Collector"
+) -> None:
+    """A long-lived process (``sqlmesh ui``) keeps the wrapped console across config loads."""
+    from sqlmesh.core.context import Context
+
+    from sqlmesh_observability import install
+
+    def plan(environment: str, enabled: bool) -> None:
+        probe.hook = lambda config: install(config, "local", enabled=enabled)
+        context = Context(paths=str(project))
+        _plan(context, environment, include_unmodified=True)
+        context.close()
+
+    plan("prod", True)
+    assert [i.environment for i in collector.finished] == ["prod"]
+    plan("dev_off", False)
+    assert [i.environment for i in collector.finished] == ["prod"]
+    plan("dev_on", True)  # and the disabled plan is not handed over late, as "unfinished"
+    assert all(i.environment != "dev_off" for i in collector.finished)
+    assert all(i.status == "success" for i in collector.finished)
+
+
+def test_disabled_install_creates_no_tables(
+    probe: Probe, project: Path, collector: "Collector"
+) -> None:
+    from sqlmesh.core.context import Context
+
+    from sqlmesh_observability import install
+
+    for enabled in (False, True):
+        probe.hook = lambda config, enabled=enabled: install(config, "local", enabled=enabled)
+        context = Context(paths=str(project))
+        _plan(context, "prod" if not enabled else "dev", include_unmodified=True)
+        context.close()
+        assert bool(_log_tables(project)) is enabled
+
+
+@pytest.mark.parametrize("value", ["false", "0", None, 0])
+def test_enabled_must_be_a_bool(collector: "Collector", value: t.Any) -> None:
+    """``enabled=os.getenv(...)`` would be truthy for "false" and silently keep writing."""
+    from sqlmesh.core.config import Config
+
+    from sqlmesh_observability import install
+
+    with pytest.raises(ValueError, match="enabled"):
+        install(Config(), "local", enabled=value)
