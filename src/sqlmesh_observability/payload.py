@@ -4,7 +4,7 @@ Status, scope, and anomaly flags are decided here in Python. The browser only di
 and sorts. Repeated values go into tables and per-interval rows are short arrays, so a project
 with 1,500 models stays a few megabytes.
 
-Schema version 1::
+The fields::
 
     schema_version, environment, schema, gateway, generated_at, state_available,
     state_gateway, history, monitors
@@ -26,7 +26,7 @@ Schema version 1::
     standard deviations keep four significant digits, values six.
     incidents [{model, use, interval, invocation, snapshot, version, environment, status,
                 blocking, violations, sql, error, started_at, samples: [{...}]}]
-    issues    [{kind, model, signal, interval, value, lo, hi, incident, metric, column}]
+    issues    [{kind, model, signal, interval, value, lo, hi, incident, metric, column, error}]
     trend     [[date, executions, failures, warnings_and_anomalies], ...]
     summary   {models: {pass, warn, fail}, audits: {pass, warn, fail, error},
                monitored: {monitored, unmonitored}}
@@ -41,7 +41,8 @@ Schema version 1::
     say). ``impact`` is the number of distinct models downstream of each node. Each issue
     carries its model's ``impact``.
 
-Version 2 added ``lineage`` and ``issues[].impact``.
+Version 2 added ``lineage`` and ``issues[].impact``. Version 3 added issues of kind ``run``: a
+model that failed without a failing audit, with its message in ``error``.
 
 Codes: ``health`` 0 pass, 1 warn, 2 fail, 3 error, 4 skip. Audit ``status`` 0 pass, 1 fail,
 2 error, 3 skip. Point ``flags`` bit 1 anomaly, bit 2 error, bit 4 still training. Indexes are
@@ -55,7 +56,7 @@ import logging
 import typing as t
 
 from sqlmesh_observability.reader import audit_key
-from sqlmesh_observability.textfmt import args_text, expected_bounds
+from sqlmesh_observability.textfmt import args_text, expected_bounds, run_signal
 
 if t.TYPE_CHECKING:
     from sqlmesh_observability.reader import (
@@ -67,7 +68,7 @@ if t.TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 DEFAULT_HISTORY = 30
 
 _HEALTH = {"pass": 0, "warn": 1, "fail": 2, "error": 3, "skip": 4}
@@ -89,9 +90,9 @@ def _day(value: str) -> str:
 
 
 def model_status(model: "ModelReport") -> str:
-    """``fail`` (blocking failure or error), ``warn`` (non-blocking failure or a latest-point
-    anomaly), or ``pass``."""
-    if model.failing_blocking_audits:
+    """``fail`` (failed run, blocking failure, or audit error), ``warn`` (non-blocking failure or a
+    latest-point anomaly), or ``pass``."""
+    if model.failing_blocking_audits or model.open_run_failures:
         return "fail"
     if model.warning_audits or any(s.points and s.points[-1].anomaly for s in model.metrics):
         return "warn"
@@ -327,6 +328,20 @@ def build_payload(data: "ReportData", history: int = DEFAULT_HISTORY) -> t.Dict[
 
     issues: t.List[t.Dict[str, t.Any]] = []
     for m in data.failing_models:
+        for run in m.open_run_failures:
+            issues.append(
+                {
+                    "kind": "run",
+                    "model": model_index.get(m.model_name, -1),
+                    "signal": run_signal(run.interval_start),
+                    "interval": _day(run.interval_start) if run.interval_start else None,
+                    "value": None,
+                    "lo": None,
+                    "hi": None,
+                    "incident": -1,
+                    "error": run.error_message,
+                }
+            )
         for audit in m.failing_blocking_audits:
             issues.append(
                 _audit_issue(

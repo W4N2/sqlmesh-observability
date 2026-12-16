@@ -36,6 +36,12 @@ def number(value: t.Optional[float]) -> str:
     return f"{value:,.2f}"
 
 
+def run_signal(interval_start: t.Optional[str]) -> str:
+    """What failed in a failed model run. SQLMesh creates and migrates a model's table outside any
+    interval, so a run without one failed there."""
+    return "table setup" if interval_start is None else "model run"
+
+
 def expected_bounds(
     mean: float, stddev: float, k: float, metric_name: t.Optional[str] = None
 ) -> t.Tuple[float, float]:

@@ -12,9 +12,21 @@ The pre-releases up to 0.1.0a8 were tested against SQLMesh `main`.
 
 ### Fixed
 
-- **A model that fails while SQLMesh creates its table is now named in the log.** The plan was
-  logged as failed, but no `model_runs` row said which model failed. The model now gets a `failure`
-  row with the error message and no interval.
+- **A model that fails while SQLMesh creates or migrates its table is now named in the log.** The
+  plan was logged as failed, but no `model_runs` row said which model failed. The model now gets a
+  `failure` row with the error message and no interval.
+- **A model that fails without a failing audit now counts as failing.** `status`, `monitor`, and the
+  report looked only at audits and metrics, so a model whose query or table creation failed showed
+  as passing and sent no alert. It is now an open issue, `model run` or `table setup`, with its
+  error message, until the model next succeeds. `status` exits 1 for it by default. Alert targets
+  receive a new `kind`, `run`, with the status `run error`.
+- **A run that SQLMesh restarts is no longer logged with failed models.** When the environment
+  changes during a `run`, SQLMesh stops it before the next model and starts again. The models it
+  had not run yet were logged as failures.
+
+### Changed
+
+- The report's data format is now version 3: issues can have the kind `run`, with an `error`.
 
 ## [0.1.0] - 2026-12-14
 

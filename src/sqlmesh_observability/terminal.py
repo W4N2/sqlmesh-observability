@@ -154,6 +154,7 @@ _SHORT_STATUS = {
     "blocking failure": "blocking",
     "non-blocking failure": "non-blocking",
     "audit error": "error",
+    "run error": "error",
 }
 
 

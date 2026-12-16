@@ -47,7 +47,7 @@ _GROUPS = (
     (
         "overview-failures",
         "Blocking failures and errors",
-        ("blocking", "error"),
+        ("blocking", "error", "run"),
         "No blocking failures",
     ),
     ("overview-anomalies", "Anomalies at the latest interval", ("anomaly",), "No anomalies"),
@@ -88,6 +88,9 @@ def _fallback(payload: t.Mapping[str, t.Any]) -> str:
             value = (
                 f"{number(issue['value'])} (expected {number(issue['lo'])} – {number(issue['hi'])})"
             )
+        elif issue["kind"] == "run":
+            signal = issue["signal"]
+            value = (issue["error"] or "-").strip()
         else:
             name, args = audits[issue["use"]]
             signal = f"{name} {args}".strip()
@@ -95,7 +98,7 @@ def _fallback(payload: t.Mapping[str, t.Any]) -> str:
         return (
             f"<tr><td><code>{_esc(model)}</code></td><td><code>{_esc(signal)}</code></td>"
             f"<td>{_esc(issue['interval'] or '-')}</td><td>{_esc(value)}</td>"
-            f"<td>{_esc(issue['kind'])}</td>"
+            f"<td>{_esc('error' if issue['kind'] == 'run' else issue['kind'])}</td>"
             f"<td>{_esc(downstream(issue['model']) if issue['model'] >= 0 else '-')}</td></tr>"
         )
 

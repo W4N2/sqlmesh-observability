@@ -8,7 +8,7 @@
 (function () {
   "use strict";
 
-  var SCHEMA_VERSION = 2;
+  var SCHEMA_VERSION = 3;
   var RH = 40; // list row height, px; matches --row in report.css
   var THEME_KEY = "sqlmesh-observe-theme";
   var TREE_KEY = "sqlmesh-observe-tree";
@@ -738,6 +738,12 @@
     if (opts && opts.series) wrap.querySelector(".detail-chart").appendChild(seriesCard(opts.series));
     return wrap;
   }
+  // A model that failed without a failing audit: what failed, and the whole error.
+  function runFailures(m) { return D.issues.filter(function (i) { return i.kind === "run" && i.model === m.i; }); }
+  function runFailureDetail(i) {
+    return h("div", {}, '<dl class="detail-grid"><div><dt>Failed</dt><dd>' + esc(i.signal) + "</dd></div><div><dt>Interval</dt><dd>" +
+      esc(i.interval || "-") + '</dd></div></dl><p class="detail-error">' + esc(i.error || "No error message was logged") + "</p>");
+  }
   function seriesDetail(m, s) {
     var wrap = h("div");
     wrap.innerHTML = '<p class="muted" style="margin:0 0 10px">' + modelLink(m) + " · " + esc(metricLabel(s.metric, s.column)) + "</p>";
@@ -1039,7 +1045,7 @@
 
     var issues = D.issues;
     var n = { all: issues.length, blocking: 0, anomaly: 0, warning: 0 };
-    issues.forEach(function (i) { n[i.kind === "error" ? "blocking" : i.kind]++; });
+    issues.forEach(function (i) { n[i.kind === "error" || i.kind === "run" ? "blocking" : i.kind]++; });
     var filter = route.params.issues || "all";
     var p = panel("Open issues", '<span class="pill ' + (n.blocking ? "fail" : issues.length ? "warn" : "pass") + '">' + num(issues.length) + " open</span>" +
       '<div class="end filters" style="border:0;padding:0">' + seg("issues", [["all", "All " + n.all], ["blocking", "Blocking " + n.blocking],
@@ -1047,9 +1053,9 @@
     var host = h("div");
     p.appendChild(host);
     page.appendChild(p);
-    var GROUP = { blocking: "Blocking failures and errors", error: "Blocking failures and errors", anomaly: "Anomalies at the latest interval", warning: "Non-blocking failures" };
+    var GROUP = { blocking: "Blocking failures and errors", error: "Blocking failures and errors", run: "Blocking failures and errors", anomaly: "Anomalies at the latest interval", warning: "Non-blocking failures" };
     var GROUP_DOT = { "Blocking failures and errors": "fail", "Anomalies at the latest interval": "warn", "Non-blocking failures": "warn" };
-    function rowsFor(f) { return issues.filter(function (i) { return f === "all" || i.kind === f || (f === "blocking" && i.kind === "error"); }); }
+    function rowsFor(f) { return issues.filter(function (i) { return f === "all" || i.kind === f || (f === "blocking" && (i.kind === "error" || i.kind === "run")); }); }
     var list = new List(host, {
       cols: [{ label: "Model", w: "minmax(200px,1.3fr)" }, { label: "Signal", w: "minmax(180px,1.4fr)" }, { label: "Interval", w: "110px" },
         { label: "Value", w: "minmax(120px,0.8fr)", num: true }, { label: "Severity", w: "116px" },
@@ -1058,10 +1064,12 @@
       min: 860, empty: "No open issues",
       cells: function (i) {
         var m = models[i.model];
-        var sig = i.kind === "anomaly" ? esc(metricLabel(i.signal, i.column)) + ' <span class="args"><code>' + esc(i.signal) + "</code></span>" : useLabel(i.use);
+        var sig = i.kind === "anomaly" ? esc(metricLabel(i.signal, i.column)) + ' <span class="args"><code>' + esc(i.signal) + "</code></span>" :
+          i.kind === "run" ? esc(i.signal) : useLabel(i.use);
         var val = i.kind === "anomaly" ? '<span class="strong">' + esc(num(i.value)) + '</span><span class="exp">expected ' + esc(num(i.lo)) + " – " + esc(num(i.hi)) + "</span>" :
+          i.kind === "run" ? '<span class="muted">-</span>' :
           '<span class="strong">' + esc(i.value == null ? "-" : plural(i.value, "row")) + '</span><span class="exp">expected 0</span>';
-        var sev = i.kind === "anomaly" ? '<span class="pill warn">anomaly</span>' : kindPill(i.kind === "warning" ? "warn" : i.kind === "error" ? "error" : "fail");
+        var sev = i.kind === "anomaly" ? '<span class="pill warn">anomaly</span>' : kindPill(i.kind === "warning" ? "warn" : i.kind === "error" || i.kind === "run" ? "error" : "fail");
         return [m ? modelLink(m) + (m.owner ? '<span class="sub">· ' + esc(m.owner) + "</span>" : "") : "-", sig, '<span class="mono">' + esc(i.interval || "-") + "</span>", val, sev,
           i.impact ? '<a href="' + esc(lineageHash({ model: m ? m.name : "" })) + '">' + num(i.impact) + "</a>" : '<span class="muted">0</span>'];
       },
@@ -1071,6 +1079,7 @@
           var s = m && m.series.find(function (x) { return x.metric === i.signal && x.column === (i.column || ""); });
           return s ? seriesDetail(m, s) : "No chart for this series";
         }
+        if (i.kind === "run") return runFailureDetail(i);
         var inc = D.incidents[i.incident];
         return inc ? incidentDetail(inc, { series: m && seriesFor(m, inc.use) }) : "No stored detail";
       }
@@ -1154,6 +1163,14 @@
       '<li><span class="k">Anomalies</span><b' + (m.anoms ? ' class="warn"' : "") + ">" + m.anoms + "</b></li>" +
       '<li><span class="k">Downstream</span><b>' + num(m.impact || 0) + "</b></li></ul>";
 
+    var failed = runFailures(m);
+    if (failed.length) {
+      var fp = panel("Failed in the latest run", '<span class="pill error">error</span>');
+      var fb = h("div", { class: "panel-body" });
+      failed.forEach(function (i) { fb.appendChild(runFailureDetail(i)); });
+      fp.appendChild(fb);
+      page.appendChild(fp);
+    }
     if (m.raw.h[1].length) {
       var hp = panel("Interval health", '<div class="end">' + plural(m.raw.h[1].length, "interval") + "</div>");
       var range = m.healthDates.length > 1 ? '<span class="strip-range">' + esc(day(m.healthDates[0])) + " → " + esc(day(m.healthDates[m.healthDates.length - 1])) + "</span>" : "";
@@ -1488,9 +1505,9 @@
   }
 
   function nodeIssues(n) {
-    // [kind, text] for each failing audit (latest interval) and each anomalous metric.
+    // [kind, text] for each failed run, failing audit (latest interval), and anomalous metric.
     if (!n.model) return [];
-    var out = [];
+    var out = runFailures(n.model).map(function (i) { return ["fail", i.signal + " failed"]; });
     n.model.raw.a.forEach(function (row) {
       if (!row.latest || (row[2] !== 1 && row[2] !== 2)) return;
       var use = D.audits[row[1]] || ["?", ""], cols = /columns?\s*:=\s*\(?([^)]*)\)?/.exec(use[1] || "");
@@ -1520,6 +1537,7 @@
   function nodeCounts(n) {
     if (!n.model) return n.kind === "EXTERNAL" ? "external" : (n.kind || "no data").toLowerCase();
     var parts = [];
+    if (n.st === "fail" && runFailures(n.model).length) parts.push("run failed");
     if (n.model.fails) parts.push(n.model.fails + " failed");
     if (n.model.anoms) parts.push(n.model.anoms + " anomal" + (n.model.anoms === 1 ? "y" : "ies"));
     return parts.length ? parts.join(" · ") : (n.group ? n.group + " · " : "") + STATUS_WORD[n.st];

@@ -76,7 +76,7 @@ def reports(tmp_path_factory: pytest.TempPathFactory) -> t.Dict[str, str]:
 
     future = root / "future.html"
     future.write_text(
-        demo.read_text(encoding="utf-8").replace('"schema_version":2,', '"schema_version":99,', 1),
+        demo.read_text(encoding="utf-8").replace('"schema_version":3,', '"schema_version":99,', 1),
         encoding="utf-8",
     )
     return {
@@ -121,6 +121,45 @@ def test_unknown_schema_version_keeps_the_fallback(page: "Page", reports: t.Dict
     expect(page.locator("#fallback")).to_be_visible()
     expect(page.locator("#fallback h1")).to_contain_text("failing model")
     assert page.evaluate("document.documentElement.hasAttribute('data-ready')") is False
+
+
+def test_failed_run_shows_its_error(page: "Page", tmp_path: Path) -> None:
+    """A model that failed without a failing audit: dashboard row, model page, and lineage card."""
+    from dataclasses import replace
+
+    from scale_fixture import build_scale_data
+
+    from sqlmesh_observability.report import write_report
+
+    data = build_scale_data(n=3, days=5, failing=0, warning=0, anomalous=0)
+    model = data.models[0]
+    run = replace(
+        model.runs[-1],
+        interval_start=None,
+        interval_end=None,
+        status="failure",
+        error_message="Catalog Error: no such table <orders>",
+    )
+    failed = replace(model, runs=(*model.runs, run), open_run_failures=(run,))
+    data = replace(data, models=(failed, *data.models[1:]), failing_models=(failed,))
+    url = write_report(data, tmp_path / "failed.html").as_uri()
+
+    _open(page, url, "overview?issues=blocking")
+    row = page.locator(".list-row", has_text="table setup")
+    expect(row.locator(".pill")).to_have_text("error")
+    row.click(position={"x": 400, "y": 10})
+    expect(page.locator(".detail-error")).to_contain_text("no such table <orders>")
+
+    page.evaluate(
+        "n => { location.hash = 'model?name=' + encodeURIComponent(n) }", model.model_name
+    )
+    expect(page.locator(".model-head .pill")).to_have_text("failing")
+    expect(page.locator(".detail-error")).to_contain_text("no such table <orders>")
+
+    page.evaluate(
+        "n => { location.hash = 'lineage?model=' + encodeURIComponent(n) }", model.model_name
+    )
+    expect(page.locator(".node.focus")).to_contain_text("table setup failed")
 
 
 def test_url_filters_apply_on_load(page: "Page", reports: t.Dict[str, str]) -> None:

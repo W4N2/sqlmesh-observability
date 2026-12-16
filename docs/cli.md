@@ -44,9 +44,10 @@ sqlmesh-observe status [MODEL] [shared options] [--fail-on blocking|any|never] [
 
 Without a model, it shows model counts, the last plan or run, and every open issue. An audit's
 issue is open if it failed in the latest plan or run that checked that audit; an older failure
-stays in the history and the report, but is no longer open. A metric's issue is open if its
-latest point is an anomaly. Repeats of one audit or metric over several intervals are collapsed
-into one row:
+stays in the history and the report, but is no longer open. A model that failed for another reason
+has an open `model run` issue, or `table setup` if SQLMesh could not create or migrate its table,
+until it next succeeds. A metric's issue is open if its latest point is an anomaly. Repeats of one
+audit or metric over several intervals are collapsed into one row:
 
 ```text
 prod · gateway local · schema observability · 3 models · read in 0.3s
@@ -67,8 +68,8 @@ without the catalog, or the table name alone (`db.shop.orders`, `shop.orders`, o
 unknown or ambiguous name exits 2 and lists the matching models.
 
 `--fail-on` sets the exit code, for CI: `blocking` (the default) exits 1 when a model has a
-blocking audit failure or an audit error, `any` also when a model has a warning or anomaly, and
-`never` always exits 0. `--json` prints the same information as JSON.
+blocking audit failure, an audit error, or a failed run, `any` also when a model has a warning or
+anomaly, and `never` always exits 0. `--json` prints the same information as JSON.
 
 ## `report`
 
@@ -102,8 +103,9 @@ exits 1 and says so. See [Report and app](report.md#web-app).
 sqlmesh-observe monitor [shared options] [--dry-run] [--fail-on blocking|any|never] [--json]
 ```
 
-Sends one message per model owner for audit failures and anomalies that are new since the last
-successful run, through the `alert_target` given to `install()`, and prints what it sent:
+Sends one message per model owner for audit failures, failed models, and anomalies that are new
+since the last successful run, through the `alert_target` given to `install()`, and prints what it
+sent:
 
 ```text
 prod · gateway local · schema observability
@@ -119,8 +121,8 @@ With no target it prints the issues instead, and marks them as seen. When nothin
 prints `✓ No new issues in prod`.
 
 `--dry-run` shows what would be sent without sending it or moving the watermark. `--fail-on`
-exits 1 when the new issues include a blocking failure (`blocking`) or anything (`any`); the
-default is `never`. `--json` prints the issues and what was sent as JSON.
+exits 1 when the new issues include a blocking failure or an error (`blocking`) or anything
+(`any`); the default is `never`. `--json` prints the issues and what was sent as JSON.
 
 A send that raises exits 1 and leaves the watermark where it was, so the next run sends the same
 issues again. See [Alerts](alerts.md).

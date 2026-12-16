@@ -58,6 +58,12 @@ def _audit_alerts(model: "ModelReport", audits: t.Iterable["AuditRecord"]) -> t.
     return [_audit_alert(audit, model.owner) for audit in audits]
 
 
+def _run_alerts(model: "ModelReport") -> t.List[Alert]:
+    from sqlmesh_observability.alerts import _run_alert
+
+    return [_run_alert(run, model.model_name, model.owner) for run in model.open_run_failures]
+
+
 def _anomaly_alerts(model: "ModelReport") -> t.List[Alert]:
     from sqlmesh_observability.alerts import _ANOMALY
 
@@ -89,9 +95,11 @@ def _metric_signal(series: "MetricSeries") -> str:
 
 
 def open_issues(models: t.Iterable["ModelReport"]) -> t.List[Issue]:
-    """Current problems: latest failing audits per interval, and latest-point anomalies."""
+    """Current problems: failed runs and latest failing audits per interval, and latest-point
+    anomalies."""
     alerts: t.List[Alert] = []
     for model in models:
+        alerts += _run_alerts(model)
         alerts += _audit_alerts(model, model.failing_blocking_audits)
         alerts += _audit_alerts(model, model.warning_audits)
         alerts += _anomaly_alerts(model)

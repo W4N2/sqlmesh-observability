@@ -35,9 +35,8 @@ Status = t.Literal["success", "failure", "unfinished"]
 class ModelRun:
     """One model interval batch, from a ``model`` observation.
 
-    Also a failed creation of a model version's table, from a ``physical`` / ``create``
-    observation. SQLMesh creates the table before it evaluates any interval, so that row has no
-    interval or batch.
+    Also a failed creation or schema migration of a model version's table, from a ``physical``
+    observation. SQLMesh does both outside any interval, so that row has no interval or batch.
     """
 
     invocation_id: str
@@ -141,6 +140,19 @@ _current_model: contextvars.ContextVar[t.Optional[ModelRun]] = contextvars.Conte
 )
 
 
+# ``physical`` actions that SQLMesh runs for a whole model version, outside any model run.
+_TABLE_SETUP = ("create", "schema_migration")
+
+
+def _is_circuit_breaker(error: t.Optional[BaseException]) -> bool:
+    """SQLMesh stopped before running the model, to restart the run on a changed environment."""
+    if error is None:
+        return False
+    from sqlmesh.utils.errors import CircuitBreakerError
+
+    return isinstance(error, CircuitBreakerError)
+
+
 def _now() -> datetime.datetime:
     return datetime.datetime.now(datetime.timezone.utc)
 
@@ -167,7 +179,8 @@ class Collector:
         self._slot: t.Optional[_Slot] = None
         self._open: t.Dict[str, Invocation] = {}
         self._open_models: t.Dict[int, _OpenModel] = {}
-        self._open_creates: t.Dict[int, datetime.datetime] = {}  # when each creation started
+        # When each table creation or schema migration in progress started.
+        self._open_table_setups: t.Dict[int, datetime.datetime] = {}
         self.finished: t.List[Invocation] = []
         self.record_finished = False  # test-only; a long-lived process must not grow this list
         self.writer: t.Optional[t.Any] = None  # sqlmesh_observability.writer.Writer
@@ -240,11 +253,10 @@ class Collector:
                 self._model_start(invocation_id, facts)
             else:
                 self._model_finish(facts, error)
-        elif kind == "physical" and facts.get("action") == "create" and phase == "start":
-            with self._lock:
-                self._open_creates[id(facts)] = _now()
         elif phase != "finish":
-            return
+            if kind == "physical" and facts.get("action") in _TABLE_SETUP:
+                with self._lock:
+                    self._open_table_setups[id(facts)] = _now()
         elif kind == "physical":
             physical_action = facts.get("action")
             if physical_action == "materialize":
@@ -252,10 +264,10 @@ class Collector:
                 if current is not None and current.invocation_id == invocation_id:
                     target = facts.get("target")
                     current.physical_table = None if target is None else str(target)
-            elif physical_action == "create":
-                self._create_finish(invocation_id, facts, error)
+            elif physical_action in _TABLE_SETUP:
+                self._table_setup_finish(invocation_id, facts, error)
             if error is None and (
-                physical_action in ("create", "schema_migration")
+                physical_action in _TABLE_SETUP
                 or (physical_action == "materialize" and facts.get("creating"))
             ):
                 self._capture_schema(invocation_id, str(physical_action), facts.get("snapshot"))
@@ -365,6 +377,8 @@ class Collector:
                 _current_model.reset(opened.token)
             except ValueError:  # token from another context; never leave this worker pointing at it
                 _current_model.set(None)
+        if _is_circuit_breaker(error):
+            return
         record.finished_at = _now()
         record.duration_ms = int((record.finished_at - record.started_at).total_seconds() * 1000)
         record.status = "failure" if error is not None else "success"
@@ -374,16 +388,16 @@ class Collector:
             with self._lock:
                 invocation.models.append(record)
 
-    def _create_finish(
+    def _table_setup_finish(
         self, invocation_id: str, facts: t.Mapping[str, t.Any], error: t.Optional[BaseException]
     ) -> None:
-        """Record a failed table creation as a failed model run.
+        """Record a failed table creation or schema migration as a failed model run.
 
-        No ``model`` observation follows it, so nothing else would name the model. A creation that
-        succeeds is not a run: the ``model`` observations that follow it are.
+        SQLMesh reports both outside any ``model`` observation, so nothing else would name the
+        model. One that succeeds is not a run and adds nothing.
         """
         with self._lock:
-            started_at = self._open_creates.pop(id(facts), None)
+            started_at = self._open_table_setups.pop(id(facts), None)
         invocation = self._invocation(invocation_id)
         if error is None or invocation is None:
             return

@@ -31,9 +31,12 @@ _SIGNAL_LIMIT = 300
 _COLORS = {
     "blocking failure": "#E01E5A",
     "audit error": "#E01E5A",
+    "run error": "#E01E5A",
     "non-blocking failure": "#ECB22E",
     "anomaly": "#8B5CF6",
 }
+
+_ERRORS = ("audit error", "run error")  # shown with their error message
 
 
 class SlackError(RuntimeError):
@@ -200,7 +203,7 @@ def _issue_attachment(issue: Issue) -> t.Dict[str, t.Any]:
         fields.append(("Interval", issue.first or "-"))
     if issue.status == "anomaly":
         fields.append(("Value", issue.summary))
-    elif issue.status != "audit error" and issue.summary:
+    elif issue.status not in _ERRORS and issue.summary:
         fields.append(("Result", issue.summary))
 
     blocks: t.List[t.Dict[str, t.Any]] = [
@@ -213,7 +216,7 @@ def _issue_attachment(issue: Issue) -> t.Dict[str, t.Any]:
             ],
         }
     ]
-    if issue.status == "audit error" and issue.detail:
+    if issue.status in _ERRORS and issue.detail:
         blocks.append(_code_block("Error", issue.detail))
     if args:
         blocks.append(_code_block("Arguments", "\n".join(args)))

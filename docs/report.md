@@ -46,7 +46,7 @@ warnings, green for passing. Every colored mark also has a text label.
 | --- | --- |
 | Dashboard | The environment's status, three summaries (audit results, model health, monitored models), one count per signal split into pass, warn, and fail, daily trends, and the open issues: blocking failures and errors, then latest-interval anomalies, then non-blocking failures. |
 | Models | Every model with its status, owner, recent interval health, failing audits, anomalies, downstream count, and latest interval. |
-| Model page | Owner, version, downstream count, interval health, a chart for run duration and for each metric with its expected band and anomaly markers, its direct upstream and downstream models, columns, schema changes, and audit history. |
+| Model page | The error, if the model failed in its latest run without a failing audit. Owner, version, downstream count, interval health, a chart for run duration and for each metric with its expected band and anomaly markers, its direct upstream and downstream models, columns, schema changes, and audit history. |
 | Lineage | One model's upstream and downstream models as a graph, or the Impact list of models with open issues by how many models they affect. See [Lineage](#lineage). |
 | Test results | Each audit's latest interval by default, or every interval. |
 | Incidents | Every failed audit in scope. |
@@ -166,8 +166,8 @@ Requests are handled one at a time. Each one reads the log and SQLMesh state aga
 ## The data format
 
 The JSON embedded in the page (and served at `/data.json`) carries a `schema_version`, currently
-`2` (version 2 added lineage). A page that meets a version it doesn't know shows only the no-JavaScript summary. The fields
-are documented in `src/sqlmesh_observability/payload.py`; they may change before 1.0, and any
+`3` (version 2 added lineage, version 3 failed model runs). A page that meets a version it doesn't
+know shows only the no-JavaScript summary. The fields are documented in `src/sqlmesh_observability/payload.py`; they may change before 1.0, and any
 change bumps `schema_version`.
 
 ## Things to know

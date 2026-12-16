@@ -19,7 +19,7 @@ from sqlglot import exp
 from sqlmesh_observability.logtables import LogTables
 
 if t.TYPE_CHECKING:
-    from sqlmesh_observability.reader import AuditRecord, ReportData
+    from sqlmesh_observability.reader import AuditRecord, ReportData, RunRecord
 
 WATERMARK_TABLE = "alert_watermarks"
 WATERMARK_COLUMNS: t.Dict[str, exp.DataType] = {
@@ -39,13 +39,14 @@ Mark = t.Tuple[datetime.datetime, str]  # (invocation finished_at, invocation_id
 class Alert:
     """One new issue, as plain values: what the target receives in ``alerts=``."""
 
-    kind: str  # "audit" or "anomaly"
+    kind: str  # "audit", "run", or "anomaly"
     severity: int
     model_name: str
     owner: t.Optional[str]
-    signal: str  # audit name with arguments, or metric with column
+    signal: str  # audit name with arguments, "model run", "table setup", or metric with column
     interval_start: t.Optional[str]
-    status: str  # "blocking failure", "non-blocking failure", "audit error", "anomaly"
+    # "blocking failure", "non-blocking failure", "audit error", "run error", or "anomaly"
+    status: str
     detail: str
     invocation_id: str
     rows: t.Optional[int] = None  # failing rows, for audit failures
@@ -77,6 +78,8 @@ class Issue:
         """Rows for audit failures; otherwise the latest detail, marked latest when collapsed."""
         if self.rows is not None:
             return _rows(self.rows)
+        if self.status == "run error":  # often several lines; targets get all of them in ``detail``
+            return (self.detail.strip().splitlines() or [""])[0]
         if self.detail and self.intervals > 1:
             return f"latest {self.detail}"
         return self.detail
@@ -172,14 +175,34 @@ def _audit_alert(record: "AuditRecord", owner: t.Optional[str]) -> Alert:
     )
 
 
+def _run_alert(run: "RunRecord", model_name: str, owner: t.Optional[str]) -> Alert:
+    from sqlmesh_observability.textfmt import run_signal
+
+    return Alert(
+        kind="run",
+        severity=_BLOCKING,
+        model_name=model_name,
+        owner=owner,
+        signal=run_signal(run.interval_start),
+        interval_start=run.interval_start,
+        status="run error",
+        detail=run.error_message or "",
+        invocation_id=run.invocation_id,
+    )
+
+
 def candidates(data: "ReportData") -> t.List[Alert]:
-    """Every failed or errored audit and every anomalous point in scope, old or new."""
+    """Every failed or errored audit, every other failed model run, and every anomalous point in
+    scope, old or new."""
+    from sqlmesh_observability.reader import run_failures
     from sqlmesh_observability.textfmt import expected_range as _expected
     from sqlmesh_observability.textfmt import number as _num
 
     owners = {m.model_name: m.owner for m in data.models}
     found = [_audit_alert(r, owners.get(r.model_name)) for r in data.incidents]
     for model in data.models:
+        for run in run_failures(model.runs, model.audits):
+            found.append(_run_alert(run, model.model_name, model.owner))
         for series in model.metrics:
             signal = series.metric_name + (f"({series.column_name})" if series.column_name else "")
             for point in series.points:

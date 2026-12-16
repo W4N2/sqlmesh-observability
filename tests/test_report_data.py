@@ -47,7 +47,7 @@ def _model(payload: t.Dict[str, t.Any], leaf: str) -> t.Dict[str, t.Any]:
 def test_payload_is_versioned() -> None:
     payload = payload_for(build_scale_data(n=3, days=10, failing=1, warning=0, anomalous=0))
 
-    assert payload["schema_version"] == 2
+    assert payload["schema_version"] == 3
     assert payload["environment"] == "prod"
     assert payload["generated_at"].startswith("2024-03-31")
     assert payload["state_available"] is True
@@ -256,9 +256,9 @@ def test_fallback_is_readable_without_javascript() -> None:
     assert "not_null_non_blocking columns := (status)" in text
 
 
-def test_payload_is_schema_version_2_with_lineage() -> None:
+def test_payload_is_schema_version_3_with_lineage() -> None:
     payload = payload_for(build_scale_data(n=30, days=10, failing=2, warning=3, anomalous=4))
-    assert payload["schema_version"] == 2
+    assert payload["schema_version"] == 3
 
     lineage = payload["lineage"]
     names = [m["n"] for m in payload["models"]] + lineage["extra"]

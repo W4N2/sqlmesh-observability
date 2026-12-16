@@ -96,6 +96,8 @@ class RunRecord:
     environment: t.Optional[str]
     audit_only: bool
     error_message: t.Optional[str]
+    # A failed table creation or migration (no interval) that a later plan got past.
+    superseded: bool = False
 
 
 @dataclass(frozen=True)
@@ -171,6 +173,7 @@ class ModelReport:
     schema_changes: t.Tuple[SchemaChange, ...] = ()
     runs: t.Tuple[RunRecord, ...] = ()  # oldest first
     health: t.Tuple[IntervalHealth, ...] = ()  # oldest interval first
+    open_run_failures: t.Tuple[RunRecord, ...] = ()  # see :func:`open_run_failures`
 
 
 @dataclass(frozen=True)
@@ -485,29 +488,90 @@ def _fetch_model_runs(
         )
         .where(scope)
     )
-    runs: t.Dict[str, t.List[RunRecord]] = {}
-    for row in adapter.fetchall(query):
+    rows = adapter.fetchall(query)
+    last_plans: t.Dict[str, datetime.datetime] = {}
+    if any(row[4] is None and row[6] == "failure" for row in rows):
+        last_plans = _last_successful_plans(adapter, schema)
+    runs: t.Dict[str, t.List[t.Tuple[datetime.datetime, RunRecord]]] = {}
+    for row in rows:
         model_name, invocation_id, version = str(row[0]), str(row[1]), row[3]
         if not _pair_in_scope(model_name, version, invocation_id, active_versions, latest_inv_id):
             continue
+        started = _naive(row[11]) or datetime.datetime.min
+        last_plan = last_plans.get(str(row[8]))
         runs.setdefault(model_name, []).append(
-            RunRecord(
-                invocation_id=invocation_id,
-                snapshot_id=None if row[2] is None else str(row[2]),
-                version=None if version is None else str(version),
-                interval_start=_fmt_ts(row[4]),
-                interval_end=_fmt_ts(row[5]),
-                status=None if row[6] is None else str(row[6]),
-                duration_ms=None if row[7] is None else int(row[7]),
-                environment=None if row[8] is None else str(row[8]),
-                audit_only=bool(row[9]),
-                error_message=None if row[10] is None else str(row[10]),
-                started_at=_fmt_ts(row[11]),
+            (
+                started,
+                RunRecord(
+                    invocation_id=invocation_id,
+                    snapshot_id=None if row[2] is None else str(row[2]),
+                    version=None if version is None else str(version),
+                    interval_start=_fmt_ts(row[4]),
+                    interval_end=_fmt_ts(row[5]),
+                    status=None if row[6] is None else str(row[6]),
+                    duration_ms=None if row[7] is None else int(row[7]),
+                    environment=None if row[8] is None else str(row[8]),
+                    audit_only=bool(row[9]),
+                    error_message=None if row[10] is None else str(row[10]),
+                    started_at=_fmt_ts(row[11]),
+                    superseded=row[4] is None and last_plan is not None and started < last_plan,
+                ),
             )
         )
-    for items in runs.values():
-        items.sort(key=lambda r: (r.started_at or "", r.invocation_id, r.interval_start or ""))
-    return runs
+    return {
+        name: [
+            run
+            for _, run in sorted(
+                items, key=lambda i: (i[0], i[1].invocation_id, i[1].interval_start or "")
+            )
+        ]
+        for name, items in runs.items()
+    }
+
+
+def _last_successful_plans(adapter: LogTables, schema: str) -> t.Dict[str, datetime.datetime]:
+    """When the latest successful plan of each environment started."""
+    query = (
+        exp.select("environment", exp.Max(this=exp.column("started_at")))
+        .from_(_table(schema, "invocations"))
+        .where(exp.column("command").eq(exp.Literal.string("plan")))
+        .where(exp.column("status").eq(exp.Literal.string("success")))
+        .group_by("environment")
+    )
+    found = ((str(row[0]), _naive(row[1])) for row in adapter.fetchall(query))
+    return {environment: started for environment, started in found if started is not None}
+
+
+def run_failures(
+    runs: t.Sequence[RunRecord], audits: t.Sequence["AuditRecord"]
+) -> t.List[RunRecord]:
+    """One model's failed runs that no failing audit explains, old or new.
+
+    SQLMesh also fails a run whose blocking audit failed or errored; that audit is the issue, so
+    the run is left out. ``sqlmesh audit`` runs only audits, so its runs are left out too.
+    """
+    explained = {(a.invocation_id, a.interval_start) for a in audits if _is_overview_failure(a)}
+    return [
+        r
+        for r in runs
+        if r.status == "failure"
+        and not r.audit_only
+        and (r.invocation_id, r.interval_start) not in explained
+    ]
+
+
+def open_run_failures(
+    runs: t.Sequence[RunRecord], audits: t.Sequence["AuditRecord"]
+) -> t.Tuple[RunRecord, ...]:
+    """The :func:`run_failures` that still stand: those of the model's latest plan or run.
+
+    A retried schema migration runs no model, so a later successful plan also closes a failed
+    table creation or migration. ``runs`` are oldest first.
+    """
+    latest = next((r.invocation_id for r in reversed(runs) if not r.audit_only), None)
+    return tuple(
+        r for r in run_failures(runs, audits) if r.invocation_id == latest and not r.superseded
+    )
 
 
 _HEALTH_RANK = {"pass": 0, "skip": 1, "warn": 2, "fail": 3, "error": 4}
@@ -1087,6 +1151,8 @@ def _build_report_data(
         warnings = tuple(
             sorted((a for a in latest_audits if _is_warning(a)), key=_sort_key, reverse=True)
         )
+        model_runs = runs.get(model_name, ())
+        failed_runs = open_run_failures(model_runs, model_audits)
         model_report = ModelReport(
             model_name=model_name,
             owner=owners.get(model_name),
@@ -1096,11 +1162,12 @@ def _build_report_data(
             warning_audits=warnings,
             metrics=metrics.get(model_name, ()),
             schema_changes=schema_changes.get(model_name, ()),
-            runs=tuple(runs.get(model_name, ())),
-            health=_interval_health(runs.get(model_name, ()), model_audits),
+            runs=tuple(model_runs),
+            health=_interval_health(model_runs, model_audits),
+            open_run_failures=failed_runs,
         )
         models.append(model_report)
-        if failing_blocking:
+        if failing_blocking or failed_runs:
             failing_models.append(model_report)
         if warnings:
             warning_models.append(model_report)

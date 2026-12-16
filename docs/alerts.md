@@ -30,8 +30,8 @@ arguments:
 
 ![A Slack alert from sqlmesh-observe monitor: a blocking not_null failure over three days and a non-blocking dimension_anomaly](images/slack-alert.png){ width="620" }
 
-The bar beside each issue is red for a blocking failure or an audit error, amber for a
-non-blocking failure, and purple for a metric anomaly. An audit error shows its error message. A
+The bar beside each issue is red for a blocking failure, an audit error, or a failed model, amber
+for a non-blocking failure, and purple for a metric anomaly. Errors show their error message. A
 message lists at most `max_issues` issues (15, up to 20) and counts the rest, so it stays within
 Slack's size limits.
 
@@ -102,8 +102,8 @@ would be sent without sending it; see [the CLI reference](cli.md#monitor).
 
 ## What gets sent
 
-`monitor` collects failed or errored audits and anomalous metric points that match all three of
-these:
+`monitor` collects failed or errored audits, models that failed for any other reason, and anomalous
+metric points that match all three of these:
 1. **In the environment's view:** `prod` by default, chosen the same way as for the
    [report](report.md#whats-in-scope).
 2. **Produced by a plan or run that targeted that environment.** A dev build's failures are left
@@ -119,6 +119,10 @@ sqlmesh-observe: 2 new issues in prod for payments-team (4 intervals)
 - db.analytics.orders · row_count anomaly · 2024-01-16 · anomaly · 481 (expected 96.47 – 112.38)
 ```
 
+A model that fails without a failing audit has the signal `model run`, or `table setup` when SQLMesh
+could not create or migrate its table, and the first line of its error message. A model stopped by
+its own blocking audit is reported once, as that audit.
+
 A signal that fails on several intervals is one line with the date range, and failing rows are
 summed. For an anomaly over several intervals, the line shows the latest value.
 
@@ -133,11 +137,11 @@ target.send(notification_status, msg, owner=..., alerts=[...], environment=...)
 
 | Argument | Value |
 | --- | --- |
-| `notification_status` | `NotificationStatus.FAILURE` if the group has a blocking failure or an audit error, otherwise `NotificationStatus.WARNING`. |
+| `notification_status` | `NotificationStatus.FAILURE` if the group has a blocking failure, an audit error, or a failed model, otherwise `NotificationStatus.WARNING`. |
 | `msg` | The message text shown above. |
 | `owner` | The owner, or `None` for the group without one. |
 | `environment` | The environment, `prod` by default. |
-| `alerts` | One dict per interval, not per line: `kind` (`audit` or `anomaly`), `severity`, `model_name`, `owner`, `signal`, `interval_start`, `status`, `detail`, `invocation_id`, `rows` (failing rows, for audit failures). |
+| `alerts` | One dict per interval, not per line: `kind` (`audit`, `run`, or `anomaly`), `severity`, `model_name`, `owner`, `signal`, `interval_start`, `status`, `detail`, `invocation_id`, `rows` (failing rows, for audit failures). |
 
 ## Delivery
 
