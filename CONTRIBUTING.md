@@ -23,10 +23,19 @@ The [DCO GitHub App](https://github.com/apps/dco) fails a pull request when any 
 
 ## Pull requests
 
-Changes reach `main` only through a pull request. `lint` and every `test` job must pass, with no
-exceptions, and the code owner in `.github/CODEOWNERS` must approve. GitHub doesn't let authors
-approve their own pull requests, so a repository admin can override the review requirement, but
-not the checks:
+Changes reach `main` only through a pull request. These checks must pass, with no exceptions:
+
+- `lint` and every `test` job.
+- `DCO`: every commit is signed off.
+- `zizmor`: no unsafe workflow changes, such as an action that isn't pinned to a commit.
+- `dependency-review`: no new dependency with a known vulnerability of moderate severity or higher.
+- CodeQL: no new security alert of medium severity or higher, and no new code error.
+
+If a check fails because of an outage, such as a package server refusing a download, rerun it with
+`gh run rerun <run-id> --failed`.
+
+The code owner in `.github/CODEOWNERS` must also approve. GitHub doesn't let authors approve their
+own pull requests, so a repository admin can override the review requirement, but not the checks:
 
 ```bash
 gh pr merge --admin --squash
