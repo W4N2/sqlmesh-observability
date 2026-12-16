@@ -21,6 +21,17 @@ git commit -S -s -m "..."
 
 The [DCO GitHub App](https://github.com/apps/dco) fails a pull request when any of its commits has no `Signed-off-by:` line. Cryptographic signing is not enforced yet.
 
+## Pull requests
+
+Changes reach `main` only through a pull request. `lint` and every `test` job must pass, with no
+exceptions, and the code owner in `.github/CODEOWNERS` must approve. GitHub doesn't let authors
+approve their own pull requests, so a repository admin can override the review requirement, but
+not the checks:
+
+```bash
+gh pr merge --admin --squash
+```
+
 ## Development
 
 ```bash
@@ -99,7 +110,9 @@ The tag sets the version (setuptools_scm), and PyPI trusted publishing authorize
 no API token is stored anywhere.
 
 Before tagging, move `CHANGELOG.md`'s `[Unreleased]` entries under the new version with
-today's date, and update the compare links at the bottom.
+today's date, and update the compare links at the bottom. Merge that through a pull request, then
+tag the merged commit on `main`. A pushed `v*` tag can't be moved or deleted, so a mistake means
+using the next version.
 
 ```bash
 git tag -s v0.1.1 -m "v0.1.1"   # or -a if signing isn't set up
