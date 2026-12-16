@@ -33,6 +33,61 @@ config = install(
 The read-side commands (`report`, `serve`, `monitor`) load the same `config.py`. When `install()`
 is called there, they use its gateway and schema unless you pass `--gateway` or `--schema`.
 
+## Store less, or nothing
+
+Once `install()` is called, every plan and run is written to the log. There is no argument that
+turns this off, and no setting per environment, so a dev plan is logged like a prod one.
+
+### Write nothing
+
+Don't call `install()`. To choose per process, put the call behind an environment variable of your
+own:
+
+```python
+import os
+
+config = Config(...)
+
+if os.getenv("OBSERVABILITY_ENABLED", "true").lower() == "true":
+    config = install(config, "warehouse")
+```
+
+```bash
+OBSERVABILITY_ENABLED=false sqlmesh plan dev   # nothing is recorded
+```
+
+The variable name is only an example: the package does not read it. Set it before the process
+starts, and restart a running `sqlmesh ui` after changing it.
+
+With `install()` skipped:
+
+- No tables are created or written, and no passive monitors or console summary run.
+- The [package audits](audits.md) still run and can still block a plan. They query your models,
+  not the log.
+- Skipped plans and runs are missing from the report and alerts, and can't be added later.
+- `sqlmesh-observe` commands lose the `install()` settings, including `alert_target` and
+  `monitors`. Leave the variable on for them.
+
+### Store less
+
+These settings keep the run log but limit what goes in it:
+
+| To avoid storing | Do this |
+| --- | --- |
+| Failing rows (`audit_samples`) | Leave `sample_rows` at `0`, the default. |
+| Metrics (`metrics`, `time_columns`) | Leave `volume`, `freshness`, and `columns` out of `monitors`. |
+| Schema history (`schema_columns`, `schema_changes`) | Leave `schema` out of `monitors`. |
+
+The package still creates every table in its schema except `alert_watermarks`, but the ones
+turned off get no new rows. `invocations`, `model_runs`, and `audit_results` are always written.
+They include audit SQL (`query_sql`), audit arguments (`args_json`), and error messages, which
+can contain literal values from your project or warehouse.
+
+`console_summary=False` only hides the printed summary. It does not stop any writes.
+
+Changing these settings does not delete rows already stored. See
+[Warehouse tables](warehouse-tables.md) for what each table holds.
+
 ## What `install()` changes
 
 - It appends one notification target to `config.notification_targets`. That target sends no

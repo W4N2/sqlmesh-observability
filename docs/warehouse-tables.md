@@ -23,6 +23,9 @@ Names are created in the warehouse's case for unquoted names, so they read witho
 | `schema_version` | layout version of these tables | the writer |
 | `alert_watermarks` | environment that `monitor` has alerted up to | `sqlmesh-observe monitor` only |
 
+To keep data out of these tables, see
+[Store less, or nothing](configuration.md#store-less-or-nothing).
+
 ## Key columns
 
 **`invocations`:** `invocation_id`, `command` (`plan` or `run`), `environment`, `plan_id`,
