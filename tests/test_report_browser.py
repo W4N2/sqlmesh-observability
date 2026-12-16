@@ -162,6 +162,19 @@ def test_failed_run_shows_its_error(page: "Page", tmp_path: Path) -> None:
     expect(page.locator(".node.focus")).to_contain_text("table setup failed")
 
 
+@pytest.mark.parametrize("route", ["nope", "toString", "constructor", "__proto__"])
+def test_unknown_route_opens_the_dashboard(
+    page: "Page", reports: t.Dict[str, str], route: str
+) -> None:
+    """Includes names every JavaScript object inherits, which are not views."""
+    errors: t.List[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(f"{reports['scale']}#{route}")
+    expect(page.locator(".headline h1")).to_be_visible()
+    assert page.title().startswith("Dashboard")
+    assert errors == []
+
+
 def test_url_filters_apply_on_load(page: "Page", reports: t.Dict[str, str]) -> None:
     _open(page, reports["scale"], "models?status=fail")
     expect(page.locator('select[name="status"]')).to_have_value("fail")

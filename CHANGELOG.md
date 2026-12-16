@@ -16,6 +16,11 @@ The pre-releases up to 0.1.0a8 were tested against SQLMesh `main`.
   are created, while `sqlmesh-observe` commands keep using the other settings. See
   [Store less, or nothing](https://w4n2.github.io/sqlmesh-observability/configuration/#store-less-or-nothing).
 
+### Fixed
+
+- A report URL whose view is a name every JavaScript object has, such as `#toString`, now opens the
+  dashboard like any other unknown view, instead of a blank page.
+
 ### Security
 
 - Releases are built with hash-pinned tools and commit-pinned GitHub Actions, and the wheel and
