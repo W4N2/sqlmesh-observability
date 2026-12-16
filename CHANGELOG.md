@@ -10,9 +10,7 @@ The pre-releases up to 0.1.0a8 were tested against SQLMesh `main`.
 
 ## [Unreleased]
 
-## [0.2.0b1] - 2026-12-16
-
-A pre-release, to try the new release process before 0.2.0.
+## [0.2.0] - 2026-12-16
 
 ### Added
 
@@ -30,6 +28,10 @@ A pre-release, to try the new release process before 0.2.0.
 - Releases are built with hash-pinned tools and commit-pinned GitHub Actions, and the wheel and
   sdist are compared with the tagged source before they can be published.
 - `SECURITY.md` says how to report a vulnerability and how to verify a release.
+
+## [0.2.0b1] - 2026-12-16
+
+A pre-release of 0.2.0 with the same code, to try the new release process.
 
 ## [0.1.1] - 2026-12-16
 
@@ -268,7 +270,8 @@ First release on PyPI.
 - `sqlmesh-observe monitor`: one grouped message per owner for new failures and anomalies.
 - A tag-triggered release workflow with PyPI trusted publishing.
 
-[Unreleased]: https://github.com/W4N2/sqlmesh-observability/compare/v0.2.0b1...HEAD
+[Unreleased]: https://github.com/W4N2/sqlmesh-observability/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.1...v0.2.0
 [0.2.0b1]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.1...v0.2.0b1
 [0.1.1]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/W4N2/sqlmesh-observability/compare/v0.1.0a8...v0.1.0
