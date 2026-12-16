@@ -41,7 +41,7 @@ By default every plan and run is written to the log, whatever its environment.
 
 ### Write nothing
 
-Pass `enabled=False`. To choose per process, read an environment variable of your own:
+Pass `enabled=False` (new in 0.2.0). To choose per process, read an environment variable of your own:
 
 ```python
 import os
